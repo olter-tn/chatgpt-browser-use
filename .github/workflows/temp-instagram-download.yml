@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           set -eu
-          URL='https://www.instagram.com/p/Der_moKoXdo/'
-          if ! python3 -m yt_dlp --no-playlist --socket-timeout 15 --retries 1 -f 'b/bv*+ba' --merge-output-format mp4 -o 'Der_moKoXdo.%(ext)s' "$URL"; then
+          URL='https://www.instagram.com/reel/DezDKtehnGW/'
+          if ! python3 -m yt_dlp --no-playlist --socket-timeout 15 --retries 1 -f 'b/bv*+ba' --merge-output-format mp4 -o 'DezDKtehnGW.%(ext)s' "$URL"; then
             docker run -d --name warp -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
             for i in {1..20}; do
               RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
@@ -31,14 +31,14 @@ jobs:
               if echo "$RESULT" | grep -qE 'warp=(on|plus)'; then break; fi
               sleep 2
             done
-            python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --no-playlist --socket-timeout 20 --retries 1 -f 'b/bv*+ba' --merge-output-format mp4 -o 'Der_moKoXdo.%(ext)s' "$URL"
+            python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --no-playlist --socket-timeout 20 --retries 1 -f 'b/bv*+ba' --merge-output-format mp4 -o 'DezDKtehnGW.%(ext)s' "$URL"
           fi
-          test -s Der_moKoXdo.mp4
+          test -s DezDKtehnGW.mp4
       - name: Upload media
         uses: actions/upload-artifact@v4
         with:
-          name: Der_moKoXdo-video
-          path: Der_moKoXdo.mp4
+          name: DezDKtehnGW-video
+          path: DezDKtehnGW.mp4
           if-no-files-found: error
           retention-days: 1
       - name: Transcribe audio
@@ -55,7 +55,7 @@ jobs:
           av.open = compatible_open
           from faster_whisper import WhisperModel
           model = WhisperModel("small", device="cpu", compute_type="int8")
-          segments, info = model.transcribe("Der_moKoXdo.mp4", beam_size=5, vad_filter=False)
+          segments, info = model.transcribe("DezDKtehnGW.mp4", beam_size=5, vad_filter=False)
           with open("transcript.txt", "w", encoding="utf-8") as f:
               f.write(f"Detected language: {info.language} ({info.language_probability:.2f})\n")
               for s in segments:
@@ -66,7 +66,7 @@ jobs:
       - name: Upload transcript
         uses: actions/upload-artifact@v4
         with:
-          name: Der_moKoXdo-transcript
+          name: DezDKtehnGW-transcript
           path: transcript.txt
           retention-days: 1
       - name: Publish final status
