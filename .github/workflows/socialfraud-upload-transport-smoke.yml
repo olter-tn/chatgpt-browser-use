@@ -1,0 +1,37 @@
+name: SocialFraud upload transport smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-upload-transport-smoke.yml'
+permissions:
+  actions: read
+  contents: write
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: socialfraud-full-validation
+          run-id: 46315749654
+          github-token: ${{ github.token }}
+          path: proof
+      - name: Publish only the synthetic test file to an isolated transfer branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test -s proof/vertical-test.mp4
+          # No credentials or production content are included in the branch.
+          mkdir relay
+          git -C relay init -b socialfraud-upload-smoke
+          git -C relay config user.name "github-actions[bot]"
+          git -C relay config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp proof/vertical-test.mp4 relay/transport-test.mp4
+          git -C relay add transport-test.mp4
+          git -C relay commit -m "Synthetic OpenMontage transport validation only"
+          git -C relay remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -C relay -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:refs/heads/socialfraud-upload-smoke
