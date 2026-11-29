@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        id: [pqPdwpb5JpU, YanxK3N4u64, VsFg_Qhj3-0, oaONtEenqQg]
+        id: [pqPdwpb5JpU, YanxK3N4u64, VsFg_Qhj3-0]
     steps:
       - uses: actions/setup-python@v5
         with:
@@ -52,11 +52,12 @@ jobs:
           ffmpeg -hide_banner -loglevel error -i "research/$ID.mp4" -vf "fps=1/12,scale=240:-1,tile=5x5" -frames:v 4 "research/$ID-sheet-%02d.jpg"
           ffmpeg -hide_banner -i "research/$ID.mp4" -vf "select='gt(scene,0.3)',showinfo" -an -f null - 2> "research/$ID-scenes.log"
           python - <<'PY'
-          import os, json
+          import os, json, subprocess, numpy as np
           from faster_whisper import WhisperModel
           i=os.environ['ID']
           model=WhisperModel('small',device='cpu',compute_type='int8',cpu_threads=4)
-          segments,info=model.transcribe(f'research/{i}.mp4',language='ar',beam_size=3,vad_filter=True)
+          audio=np.frombuffer(subprocess.check_output(['ffmpeg','-v','error','-i',f'research/{i}.mp4','-f','f32le','-ac','1','-ar','16000','-']),dtype=np.float32).copy()
+          segments,info=model.transcribe(audio,language='ar',beam_size=3,vad_filter=True)
           with open(f'research/{i}.transcript.txt','w',encoding='utf-8') as f:
               for s in segments:
                   line=f'[{s.start:.1f}-{s.end:.1f}] {s.text.strip()}'
