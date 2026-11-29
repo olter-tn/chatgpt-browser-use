@@ -1,0 +1,54 @@
+name: Split SocialFraud offline runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-openmontage-runtime-split.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: socialfraud-openmontage-offline-runtime
+          run-id: 46315749654
+          github-token: ${{ github.token }}
+          path: portable
+      - name: Check downloaded package
+        run: |
+          du -sh portable/*
+          test -f portable/openmontage-source.tar.gz
+          test -f portable/node-runtime.tar.gz
+          test -f portable/remotion-node-modules.tar.gz
+          test -d portable/wheels
+          test -d portable/voice
+          cd portable
+          sha256sum *.tar.gz wheels/* voice/* > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-runtime-source-node
+          path: |
+            portable/openmontage-source.tar.gz
+            portable/node-runtime.tar.gz
+            portable/SHA256SUMS
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-runtime-remotion
+          path: portable/remotion-node-modules.tar.gz
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-runtime-python-voice
+          path: |
+            portable/wheels/
+            portable/voice/
+          compression-level: 0
+          retention-days: 7
