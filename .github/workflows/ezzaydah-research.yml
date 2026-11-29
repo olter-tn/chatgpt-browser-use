@@ -23,6 +23,17 @@ jobs:
           python -m pip install -U --pre 'yt-dlp[default]' faster-whisper
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Start WARP proxy from handoff
+        run: |
+          set -euo pipefail
+          docker network create warp-net || true
+          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..20}; do
+            RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
+            if echo "$RESULT" | grep -qE 'warp=(on|plus)'; then exit 0; fi
+            sleep 2
+          done
+          exit 1
       - name: Download public video for analysis
         env:
           ID: ${{ matrix.id }}
@@ -30,7 +41,7 @@ jobs:
           set -euo pipefail
           mkdir -p research
           URL="https://www.youtube.com/watch?v=$ID"
-          python -m yt_dlp --remote-components ejs:github --js-runtimes deno --no-playlist --write-info-json --write-thumbnail -f '18/b[height<=480]/bv*[height<=480]+ba' --merge-output-format mp4 -o 'research/%(id)s.%(ext)s' "$URL"
+          python -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --extractor-args 'youtube:player_client=web_embedded' --remote-components ejs:github --js-runtimes deno --no-playlist --write-info-json --write-thumbnail -f '18/b[height<=480]/bv*[height<=480]+ba' --merge-output-format mp4 -o 'research/%(id)s.%(ext)s' "$URL"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height -of json "research/$ID.mp4" > "research/$ID.probe.json"
       - name: Analyze audio and visual structure
         env:
