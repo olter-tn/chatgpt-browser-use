@@ -1,0 +1,168 @@
+name: SocialFraud episode 001 production
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/socialfraud-episode-001.yml']
+permissions:
+  contents: read
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned OpenMontage
+        shell: bash
+        run: |
+          git init OpenMontage
+          git -C OpenMontage remote add origin https://github.com/OpenMontageInc/OpenMontage.git
+          git -C OpenMontage fetch --depth=1 origin 2e003e65fa99a0f329478a2c1cdcf26bc481933a
+          git -C OpenMontage checkout --detach FETCH_HEAD
+          python -m pip install -r OpenMontage/requirements.txt 'google-genai==3.6.1'
+          cd OpenMontage/remotion-composer && npm ci
+      - name: Original script, Gemini narration and timing
+        working-directory: OpenMontage
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_GENAI_API_VERSION: v1beta
+        shell: bash
+        run: |
+          mkdir -p projects/socialfraud-001/assets ../delivery
+          python - <<'PY'
+          import json, os, subprocess, pathlib, sys, math
+          from tools.audio.gemini_tts import GeminiTTS
+          p=pathlib.Path('projects/socialfraud-001').resolve()
+          delivery=pathlib.Path('../delivery').resolve()
+          lines=[
+            ('HOOK','Your shopping cart might be playing you. Here are five red flags.'),
+            ('FAKE URGENCY','A countdown hits zero, then starts again. That deadline may be invented.'),
+            ('FAKE DISCOUNTS','A huge discount means nothing if the original price was inflated. Compare prices elsewhere.'),
+            ('SNEAKY EXTRAS','An extra warranty is already checked. Uncheck anything you never chose.'),
+            ('HIDDEN FEES','A cheap price becomes expensive at checkout. Compare the full total, not the headline.'),
+            ('TRIAL TRAPS','A free trial can quietly turn into a subscription. Check when and how it renews.'),
+            ('TAKE BACK CONTROL','Before you pay, pause. Check the total, remove extras, and question the rush.')
+          ]
+          scenes=[]
+          for i,(name,line) in enumerate(lines):
+              path=p/'assets'/f'voice{i}.wav'
+              result=GeminiTTS().execute({'model_id':'gemini-3.8-flash-tts','voice_id':'Kore','text':line,'style':'Speak the exact supplied text only. Clear, engaging investigative documentary narrator. Natural conversational American English. Direct, slightly urgent but calm; crisp articulation and steady pacing. No added words, no introductions.','output_path':str(path)})
+              if not result.success:
+                  msg=str(result.error or 'TTS failed')
+                  key=os.environ.get('GEMINI_API_KEY','')
+                  if key: msg=msg.replace(key,'[REDACTED]')
+                  raise RuntimeError(msg[:800])
+              seconds=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(path)]))
+              assert seconds>0.5 and seconds<20,seconds
+              scenes.append({'label':name,'line':line,'frames':math.ceil((seconds+0.24)*30),'file':path.name,'duration':seconds})
+          (p/'props.json').write_text(json.dumps({'scenes':scenes},indent=2))
+          (delivery/'script-and-timing.json').write_text(json.dumps({'voice':'Kore','model':'gemini-3.8-flash-tts','scenes':scenes,'sources':['https://www.ftc.gov/news-events/news/press-releases/2022/09/ftc-report-shows-rise-sophisticated-dark-patterns-designed-trick-trap-consumers','https://www.oecd.org/en/blogs/2024/09/six-dark-patterns-used-to-manipulate-you-when-shopping-online.html','https://www.gov.uk/government/publications/online-choice-architecture-how-digital-design-can-harm-competition-and-consumers/evidence-review-of-online-choice-architecture-and-consumer-and-competition-harm']},indent=2))
+          print('Narration length:',sum(s['frames'] for s in scenes)/30)
+          PY
+      - name: Hand-author an original OpenMontage atelier composition
+        working-directory: OpenMontage
+        shell: bash
+        run: |
+          cat > projects/socialfraud-001/ART_DIRECTION.md <<'EOF'
+          Investigative editorial motion graphics. Charcoal paper, acid amber accents, red caution markers, mint for protective action. A fictional retail interface is dissected through purposeful animated demonstrations. No stock template or copied visual. One meaningful motion metaphor per scene.
+          EOF
+          cat > projects/socialfraud-001/index.tsx <<'TSX'
+          import React from 'react';
+          import {AbsoluteFill, Audio, Composition, Sequence, registerRoot, staticFile, useCurrentFrame, useVideoConfig, interpolate, spring} from 'remotion';
+          type Scene={label:string;line:string;frames:number;file:string;duration:number};
+          type Props={scenes:Scene[]};
+          const C={bg:'#10151A',paper:'#F2EEE3',muted:'#9DA7AB',red:'#FF634F',mint:'#8CE8B6',amber:'#FFC14D',ink:'#172126',card:'#202B30'};
+          const clamp={extrapolateLeft:'clamp' as const,extrapolateRight:'clamp' as const};
+          const txt=(x:number,y:number,size:number,fill:string,weight=700)=>({x,y,fill,fontSize:size,fontWeight:weight,fontFamily:'Arial, sans-serif'});
+          const Box=({x=105,y=330,w=870,h=720,children}:{x?:number;y?:number;w?:number;h?:number;children:React.ReactNode})=><g><rect x={x+15} y={y+20} width={w} height={h} rx={36} fill='#080B0E' opacity={.9}/><rect x={x} y={y} width={w} height={h} rx={36} fill={C.paper}/><rect x={x} y={y} width={w} height={80} rx={36} fill='#D8D7CE'/><rect x={x} y={y+40} width={w} height={40} fill='#D8D7CE'/>{[0,1,2].map(i=><circle key={i} cx={x+45+i*30} cy={y+40} r={8} fill='#929A96'/>)}<text {...txt(x+w/2,y+49,27,C.ink)} textAnchor='middle'>EXAMPLE STORE</text>{children}</g>;
+          const Check=({x,y,checked}:{x:number;y:number;checked:boolean})=><g><rect x={x} y={y} width={62} height={62} rx={10} fill={checked?C.red:'none'} stroke={checked?C.red:C.ink} strokeWidth={5}/>{checked&&<path d={'M'+(x+14)+' '+(y+31)+' l13 14 l26 -30'} stroke='white' strokeWidth={8} fill='none' strokeLinecap='round' strokeLinejoin='round'/>}</g>;
+          function Graphic({i,f,d}:{i:number;f:number;d:number}){
+            const q=interpolate(f,[0,d],[0,1],clamp), e=spring({frame:f,fps:30,config:{damping:17,stiffness:95}}), reveal=interpolate(q,[.44,.58],[0,1],clamp);
+            const pulse=1+.025*Math.sin(f/5);
+            if(i===0)return <g><Box><g transform={'translate(540 650) scale('+e+')'}><path d='M-260 -155 L-197 -155 L-125 115 H150 L218 -74 H-175' fill='none' stroke={C.ink} strokeWidth='25' strokeLinecap='round' strokeLinejoin='round'/><circle cx='-85' cy='178' r='28' fill={C.ink}/><circle cx='124' cy='178' r='28' fill={C.ink}/><rect x='-75' y='-85' width='190' height='175' rx='22' fill={C.amber} transform='rotate(-10)'/><text {...txt(18,36,126,C.ink,900)} textAnchor='middle'>?</text></g><g opacity={interpolate(q,[.3,.45],[0,1],clamp)}><rect x='190' y='920' width='700' height='95' rx='18' fill={C.ink}/><text {...txt(540,980,36,C.amber)} textAnchor='middle'>5 WAYS TO SPOT THE TRAP</text></g></Box></g>;
+            if(i===1){let sec=q<.5?Math.max(0,Math.ceil(5-q*10)):Math.max(0,Math.ceil(5-(q-.5)*10));return <Box><text {...txt(540,500,42,C.ink)} textAnchor='middle'>SALE ENDS IN</text><rect x='220' y='545' width='640' height='185' rx='24' fill={C.ink}/><text {...txt(540,672,106,C.red,900)} textAnchor='middle'>{'00:0'+sec}</text><g opacity={reveal}><path d='M820 775 Q890 865 795 928' stroke={C.red} strokeWidth='14' fill='none' strokeLinecap='round'/><path d='M798 888 L795 928 L836 920' fill='none' stroke={C.red} strokeWidth='14'/><rect x='220' y='812' width='510' height='92' rx='12' fill={C.amber}/><text {...txt(475,870,38,C.ink)} textAnchor='middle'>TIMER RESTARTED</text></g><text {...txt(540,995,31,C.ink)} textAnchor='middle'>Did the deal actually end?</text></Box>}
+            if(i===2)return <Box><text {...txt(185,495,39,C.ink)}>TODAY'S SPECIAL</text><text {...txt(190,622,66,'#7D827E')}>$120</text><line x1='185' y1='593' x2='365' y2='593' stroke={C.red} strokeWidth='12'/><text {...txt(190,777,144,C.ink,900)}>$60</text><g transform={'translate(765 675) scale('+pulse+')'}><circle r='105' fill={C.red}/><text {...txt(0,14,49,'#FFF',900)} textAnchor='middle'>−50%</text></g><g opacity={reveal}><rect x='185' y='865' width='710' height='105' rx='17' fill={C.mint}/><text {...txt(540,930,41,C.ink)} textAnchor='middle'>CHECK OTHER STORES</text></g></Box>;
+            if(i===3)return <Box><text {...txt(175,485,41,C.ink)}>YOUR ORDER</text><rect x='175' y='535' width='730' height='125' rx='20' fill='#DFDED5'/><text {...txt(210,610,43,C.ink)}>Headphones</text><text {...txt(865,610,43,C.ink)} textAnchor='end'>$49</text><rect x='175' y='690' width='730' height='130' rx='20' fill={q<.56?'#F6C6BD':'#D4E8D6'}/><Check x={205} y={725} checked={q<.56}/><text {...txt(290,750,36,C.ink)}>Extra warranty</text><text {...txt(865,790,35,C.ink)} textAnchor='end'>{q<.56?'+ $12':'REMOVED'}</text><text {...txt(175,959,39,C.ink)}>TOTAL</text><text {...txt(905,967,73,C.ink,900)} textAnchor='end'>{q<.56?'$61':'$49'}</text></Box>;
+            if(i===4){const rows=[['Product',39],['Service fee',8],['Handling',5],['Shipping',7]];return <Box><text {...txt(175,485,41,C.ink)}>CHECKOUT</text>{rows.map((r,k)=>{const a=k===0?1:interpolate(q,[.14+k*.11,.28+k*.11],[0,1],clamp);return <g key={k} opacity={a} transform={'translate(0 '+(1-a)*18+')'}><text {...txt(180,570+k*90,37,C.ink,500)}>{r[0]}</text><text {...txt(900,570+k*90,40,k===0?C.ink:'#A8392B')} textAnchor='end'>${r[1]}</text><line x1='180' y1={596+k*90} x2='900' y2={596+k*90} stroke='#CBCBC1' strokeWidth='2'/></g>})}<text {...txt(180,995,40,C.ink)}>TOTAL</text><text {...txt(900,1006,85,C.ink,900)} textAnchor='end'>${39+(q>.25?8:0)+(q>.36?5:0)+(q>.47?7:0)}</text></Box>}
+            if(i===5)return <Box><text {...txt(540,515,40,C.ink)} textAnchor='middle'>YOUR FREE TRIAL</text><rect x='205' y='550' width='670' height='170' rx='23' fill={q<.48?C.mint:C.amber}/><text {...txt(540,660,90,C.ink,900)} textAnchor='middle'>{q<.48?'$0':'$19/mo'}</text><g opacity={reveal}><rect x='205' y='780' width='670' height='120' rx='14' fill='#DDDCD3'/><text {...txt(540,830,36,C.ink)} textAnchor='middle'>AUTO-RENEWS</text><text {...txt(540,875,32,C.ink,500)} textAnchor='middle'>unless you cancel</text></g><text {...txt(540,1000,30,C.ink)} textAnchor='middle'>Check the renewal terms first.</text></Box>;
+            return <g><rect x='120' y='330' width='840' height='730' rx='40' fill={C.card} stroke='#455054' strokeWidth='3'/>{['CHECK THE TOTAL','REMOVE EXTRAS','QUESTION THE RUSH'].map((t,k)=>{const a=interpolate(q,[k*.16,k*.16+.17],[0,1],clamp);return <g key={t} opacity={a} transform={'translate(0 '+(1-a)*35+')'}><circle cx='210' cy={495+190*k} r='40' fill={C.mint}/><path d={'M191 '+(495+190*k)+' l13 14 l25 -30'} fill='none' stroke={C.ink} strokeWidth='9' strokeLinecap='round' strokeLinejoin='round'/><text {...txt(280,511+190*k,44,C.paper,900)}>{t}</text></g>})}</g>;
+          }
+          const Shot:React.FC<{s:Scene;i:number;total:number}>=({s,i,total})=>{
+            const f=useCurrentFrame(), {durationInFrames:d}=useVideoConfig();
+            const a=spring({frame:f,fps:30,config:{stiffness:100,damping:18}});
+            const lines:string[]=[];let line='';for(const w of s.line.split(' ')){if((line+' '+w).trim().length>31){lines.push(line);line=w}else line=(line+' '+w).trim()}if(line)lines.push(line);
+            return <AbsoluteFill style={{background:C.bg,color:C.paper,fontFamily:'Arial, sans-serif'}}>
+              <Audio src={staticFile(s.file)}/>
+              <svg width='1080' height='1920' viewBox='0 0 1080 1920'>
+                <defs><pattern id='grid' width='72' height='72' patternUnits='userSpaceOnUse'><path d='M72 0 H0 V72' stroke='#D7DFE0' strokeOpacity='.055' fill='none'/></pattern></defs>
+                <rect width='1080' height='1920' fill='url(#grid)'/>
+                <rect x='75' y='90' width='12' height='64' rx='6' fill={C.red}/>
+                <text {...txt(107,132,37,C.paper,900)}>SOCIAL<tspan fill={C.red}>FRAUD</tspan></text>
+                <text {...txt(960,132,27,C.muted,700)} textAnchor='end'>FIELD GUIDE / 001</text>
+                <rect x='80' y='185' width='880' height='9' rx='4' fill='#344047'/><rect x='80' y='185' width={880*(i+f/d)/total} height='9' rx='4' fill={C.amber}/>
+                <g transform={'translate(0 '+(1-a)*-20+')'} opacity={a}>
+                  <text {...txt(80,276,54,i===6?C.mint:C.amber,900)}>{i>0&&i<6?('0'+i+' / '):''}{s.label}</text>
+                </g>
+                <Graphic i={i} f={f} d={d}/>
+                <rect x='80' y='1120' width='880' height={lines.length*67+90} rx='25' fill='#070A0C' stroke='#344047' strokeWidth='3'/>
+                <rect x='105' y='1150' width='9' height={lines.length*67+30} rx='4' fill={i===6?C.mint:C.red}/>
+                {lines.map((l,k)=><text key={k} {...txt(138,1196+k*67,48,C.paper,700)}>{l}</text>)}
+                <text {...txt(80,1670,28,C.muted,500)}>ILLUSTRATIVE EXAMPLES · CONSUMER AWARENESS</text>
+                <text {...txt(80,1730,30,C.paper,700)}>PAUSE. CHECK. DECIDE.</text>
+              </svg>
+            </AbsoluteFill>;
+          };
+          const Film:React.FC<Props>=({scenes})=>{let at=0;return <AbsoluteFill>{scenes.map((s,i)=>{let from=at;at+=s.frames;return <Sequence key={i} from={from} durationInFrames={s.frames} premountFor={15}><Shot s={s} i={i} total={scenes.length}/></Sequence>})}</AbsoluteFill>};
+          registerRoot(()=> <Composition id='SocialFraud001' component={Film} fps={30} width={1080} height={1920} durationInFrames={30} defaultProps={{scenes:[]}} calculateMetadata={({props})=>({durationInFrames:Math.max(30,props.scenes.reduce((n,s)=>n+s.frames,0))})}/>);
+          TSX
+      - name: Render through OpenMontage atelier
+        working-directory: OpenMontage
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json
+          from tools.video.video_compose import VideoCompose
+          p=Path('projects/socialfraud-001').resolve()
+          out=Path('../delivery/socialfraud-001.mp4').resolve()
+          props=json.loads((p/'props.json').read_text())
+          r=VideoCompose().execute({'operation':'render','output_path':str(out),'edit_decisions':{'render_runtime':'remotion','composition_mode':'atelier','renderer_family':'bespoke','bespoke':{'entry':str(p/'index.tsx'),'composition_id':'SocialFraud001','props_path':str(p/'props.json'),'public_dir':str(p/'assets'),'crf':19,'concurrency':4}},'script_text':' '.join(s['line'] for s in props['scenes'])})
+          Path('../delivery/openmontage-review.json').write_text(json.dumps(r.data or {},default=str,indent=2))
+          if not r.success: raise RuntimeError(r.error)
+          assert out.stat().st_size>10000
+          PY
+      - name: Technical quality gate and preview frames
+        shell: bash
+        run: |
+          ffprobe -v error -show_format -show_streams -of json delivery/socialfraud-001.mp4 > delivery/ffprobe.json
+          ffmpeg -v error -i delivery/socialfraud-001.mp4 -f null -
+          ffmpeg -hide_banner -i delivery/socialfraud-001.mp4 -af volumedetect -vn -f null - 2> delivery/audio-levels.txt
+          python - <<'PY'
+          import pathlib,json,subprocess,re
+          p=pathlib.Path('delivery')
+          d=json.loads((p/'ffprobe.json').read_text())
+          v=next(s for s in d['streams'] if s['codec_type']=='video'); a=next(s for s in d['streams'] if s['codec_type']=='audio')
+          assert (v['width'],v['height'],v['codec_name'],a['codec_name'])==(1080,1920,'h264','aac')
+          scenes=json.loads((p/'script-and-timing.json').read_text())['scenes']
+          assert abs(float(d['format']['duration'])-sum(s['frames'] for s in scenes)/30)<.3
+          assert 15<float(d['format']['duration'])<180
+          m=re.search(r'mean_volume: (-?[\d.]+) dB',(p/'audio-levels.txt').read_text())
+          assert m and -40<float(m.group(1))<0
+          cursor=0
+          for i,s in enumerate(scenes):
+              time=cursor+s['frames']/60
+              subprocess.run(['ffmpeg','-v','error','-ss',str(time),'-i',str(p/'socialfraud-001.mp4'),'-frames:v','1','-vf','scale=360:640',str(p/f'frame-{i+1}.png')],check=True)
+              cursor+=s['frames']/30
+          print('PASS: full decode, dimensions, audio, scene timing and seven scene previews')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: socialfraud-episode-001
+          path: delivery/
+          retention-days: 7
