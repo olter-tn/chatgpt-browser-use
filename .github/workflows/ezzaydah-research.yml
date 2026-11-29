@@ -1,0 +1,35 @@
+name: EzzayDah long-form research
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/ezzaydah-research.yml'
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install tools
+        run: |
+          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Enumerate public long-form uploads
+        run: |
+          mkdir -p research
+          python3 -m yt_dlp --flat-playlist --dump-single-json --ignore-errors 'https://www.youtube.com/@EzzayDah/videos' > research/inventory.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('research/inventory.json'))
+          for e in d.get('entries',[]):
+              print(e.get('id'), e.get('duration'), e.get('view_count'), e.get('title'))
+          PY
+      - name: Upload inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: ezzaydah-long-form-inventory
+          path: research/inventory.json
+          if-no-files-found: error
+          retention-days: 1
