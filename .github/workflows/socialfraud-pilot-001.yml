@@ -1,0 +1,145 @@
+name: SocialFraud pilot - countdown trick
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-pilot-001.yml'
+permissions:
+  contents: read
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned OpenMontage
+        run: |
+          git init OpenMontage
+          git -C OpenMontage remote add origin https://github.com/OpenMontageInc/OpenMontage.git
+          git -C OpenMontage fetch --depth=1 origin 2e003e65fa99a0f329478a2c1cdcf26bc481933a
+          git -C OpenMontage checkout --detach FETCH_HEAD
+          python -m pip install -r OpenMontage/requirements.txt 'google-genai==3.6.1'
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          cd OpenMontage/remotion-composer && npm ci
+      - name: Generate timed Gemini narration
+        working-directory: OpenMontage
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_GENAI_API_VERSION: v1beta
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, subprocess, pathlib, json, wave
+          from tools.audio.gemini_tts import GeminiTTS
+          assert os.environ.get('GEMINI_API_KEY'), 'Missing credential'
+          lines=[
+            'This sale ends in five seconds. Or does it?',
+            'Watch the timer reach zero. The price stays exactly the same.',
+            'Now refresh the page. The countdown starts all over again.',
+            'A fake countdown creates urgency so you buy before you compare.',
+            'European consumer authorities found misleading pressure tactics in online stores.',
+            'Next time, check whether the offer really ends, compare prices, and walk away if you feel rushed.'
+          ]
+          root=pathlib.Path('remotion-composer')
+          media=root/'public'/'socialfraud001';media.mkdir(parents=True,exist_ok=True)
+          timing=[];cursor=0
+          for i,line in enumerate(lines):
+              out=media/f'part{i}.wav'
+              r=GeminiTTS().execute({'model_id':'gemini-3.8-flash-tts','voice_id':'Kore','text':line,'style':'Clear confident documentary narration in English. Intriguing but grounded. Brisk natural pace, conversational, no exaggerated drama or long pauses.','output_path':str(out)})
+              if not r.success:
+                  raise RuntimeError(str(r.error).replace(os.environ['GEMINI_API_KEY'],'[REDACTED]')[:800])
+              # normalize all segments to same mono PCM format, remove only leading/trailing silence
+              norm=media/f'voice{i}.wav'
+              subprocess.run(['ffmpeg','-y','-v','error','-i',str(out),'-af','silenceremove=start_periods=1:start_duration=0.04:start_threshold=-45dB:stop_periods=-1:stop_duration=0.7:stop_threshold=-45dB,apad=pad_dur=0.15','-ar','24000','-ac','1',str(norm)],check=True)
+              dur=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(norm)]))
+              assert 0.6<dur<18,(i,dur)
+              timing.append({'text':line,'start':cursor,'duration':dur});cursor+=dur
+          listing=media/'list.txt'
+          listing.write_text(''.join("file 'voice"+str(i)+".wav'\n" for i in range(len(lines))))
+          subprocess.run(['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(listing),'-af','loudnorm=I=-16:TP=-1.5:LRA=7','-ar','48000',str(media/'narration.wav')],check=True)
+          data={'scenes':timing,'duration':cursor}
+          pathlib.Path('remotion-composer/src/socialfraud001.json').write_text(json.dumps(data))
+          pathlib.Path('../proof').mkdir(exist_ok=True)
+          pathlib.Path('../proof/timing.json').write_text(json.dumps(data,indent=2))
+          pathlib.Path('../proof/script.txt').write_text('\n'.join(lines))
+          print('Narration duration:',cursor)
+          PY
+      - name: Author original OpenMontage Remotion composition
+        working-directory: OpenMontage/remotion-composer
+        shell: bash
+        run: |
+          cat > src/socialfraud001.tsx <<'TSX'
+          import React from 'react';
+          import {AbsoluteFill,Audio,Composition,registerRoot,staticFile,useCurrentFrame,useVideoConfig,interpolate,spring} from 'remotion';
+          import data from './socialfraud001.json';
+          const C={bg:'#111417',white:'#f3f0e8',red:'#ff535b',soft:'#a5b1b3',green:'#8ce0aa',panel:'#20272c',line:'#354249'};
+          const clamp=(x:number)=>Math.max(0,Math.min(1,x));
+          const label=(s:string)=>s.toUpperCase();
+          const Fill:React.FC<{children:React.ReactNode}>=({children})=><AbsoluteFill style={{background:C.bg,color:C.white,fontFamily:'Arial, Helvetica, sans-serif',overflow:'hidden'}}>{children}</AbsoluteFill>;
+          const Pill=({text,color=C.red}:{text:string,color?:string})=><div style={{border:'2px solid '+color,borderRadius:8,padding:'15px 25px',fontSize:29,letterSpacing:4,fontWeight:800,color,display:'inline-block'}}>{text}</div>;
+          const Store=({count,reset=false}:{count:string,reset?:boolean})=><div style={{width:810,border:'3px solid '+C.line,borderRadius:32,background:C.panel,overflow:'hidden',boxShadow:'0 22px 70px #0008'}}>
+            <div style={{height:80,background:'#283237',display:'flex',alignItems:'center',padding:'0 35px',gap:13}}>{['#ff535b','#f8d375','#8ce0aa'].map(x=><div key={x} style={{width:17,height:17,borderRadius:'50%',background:x}}/>)}<div style={{fontSize:24,color:C.soft,marginLeft:20}}>DEMO STORE</div></div>
+            <div style={{padding:42}}><div style={{color:C.soft,fontSize:30,letterSpacing:3,fontWeight:700}}>ILLUSTRATIVE OFFER</div><div style={{display:'flex',alignItems:'center',justifyContent:'center',height:240}}><svg width="420" height="240" viewBox="0 0 420 240"><path d="M75 148 C64 20 205 2 228 108 M192 108 C216 4 358 24 345 148" fill="none" stroke="#91a7af" strokeWidth="18" strokeLinecap="round"/><path d="M75 150 V185 Q75 211 106 211 H143 V126 H104 Q75 126 75 150 M345 150 V185 Q345 211 314 211 H277 V126 H316 Q345 126 345 150" fill="#eef0e7" stroke="#91a7af" strokeWidth="5"/><path d="M143 133 V203 M277 133 V203" stroke="#ff535b" strokeWidth="9"/></svg></div><div style={{display:'flex',alignItems:'baseline',gap:24}}><b style={{fontSize:82}}>$49</b><span style={{fontSize:43,color:C.soft,textDecoration:'line-through'}}>$79</span></div><div style={{marginTop:28,padding:'26px',background:'#391f27',border:'2px solid '+C.red,borderRadius:14,textAlign:'center'}}><div style={{fontSize:30,color:C.red,fontWeight:800,letterSpacing:3}}>{reset?'OFFER STILL ACTIVE':'OFFER ENDS IN'}</div><div style={{fontVariantNumeric:'tabular-nums',fontSize:106,fontWeight:900,color:C.red}}>{count}</div></div><div style={{marginTop:25,background:C.white,color:C.bg,padding:25,borderRadius:12,textAlign:'center',fontSize:35,fontWeight:900}}>BUY NOW</div></div></div>;
+          const Main=()=>{
+            const f=useCurrentFrame(),{fps}=useVideoConfig();const t=f/fps;
+            const idx=Math.min(data.scenes.length-1,Math.max(0,data.scenes.findIndex(s=>t>=s.start&&t<s.start+s.duration)));
+            const s=data.scenes[idx],local=Math.max(0,t-s.start),p=clamp(local/s.duration);
+            const rise=spring({frame:Math.round(local*fps),fps,config:{damping:20,stiffness:110}});
+            const count=(n:number)=>'00:0'+Math.max(0,Math.min(5,n));
+            const words=s.text.split(' '); const page=Math.min(Math.ceil(words.length/5)-1,Math.floor(p*Math.ceil(words.length/5))); const cap=words.slice(page*5,page*5+5).join(' ');
+            const headings=['THE COUNTDOWN TRICK','ZERO. SAME PRICE.','REFRESH. RESET.','FALSE URGENCY','IT IS NOT JUST A THEORY','TAKE BACK YOUR TIME'];
+            return <Fill>
+              <div style={{position:'absolute',inset:0,backgroundImage:'radial-gradient(ellipse at 50% 40%, #263339 0%, #111417 70%)'}}/>
+              <div style={{position:'absolute',inset:0,opacity:0.16,backgroundImage:'linear-gradient(#43535b 1px, transparent 1px),linear-gradient(90deg,#43535b 1px,transparent 1px)',backgroundSize:'72px 72px'}}/>
+              <div style={{position:'absolute',top:105,left:75,right:75,display:'flex',justifyContent:'space-between',alignItems:'center'}}><div style={{fontSize:34,fontWeight:900,letterSpacing:2}}>SOCIAL<span style={{color:C.red}}>FRAUD</span></div><div style={{fontSize:23,color:C.soft,letterSpacing:4}}>DARK PATTERNS / 01</div></div>
+              <div style={{position:'absolute',top:180,left:75,right:75,display:'flex',gap:12}}>{data.scenes.map((_,i)=><div key={i} style={{height:6,flex:1,background:i<idx?C.red:i===idx?'linear-gradient(90deg,'+C.red+' '+p*100+'%,#354249 '+p*100+'%)':C.line,borderRadius:3}}/>)}</div>
+              <div style={{position:'absolute',top:240,left:75,right:75,opacity:rise,transform:'translateY('+((1-rise)*30)+'px)'}}><div style={{color:C.red,fontSize:25,letterSpacing:5,fontWeight:800}}>CASE FILE 001 / {String(idx+1).padStart(2,'0')}</div><div style={{fontSize:78,fontWeight:900,lineHeight:0.99,letterSpacing:-3,marginTop:18,maxWidth:920}}>{headings[idx]}</div></div>
+              <div style={{position:'absolute',top:485,left:0,right:0,height:920,display:'flex',alignItems:'center',justifyContent:'center',transform:'translateY('+((1-rise)*40)+'px)',opacity:rise}}>
+                {idx===0&&<Store count={count(5-Math.floor(p*5))}/>}
+                {idx===1&&<Store count={count(Math.max(0,2-Math.floor(p*8)))} reset={p>.35}/>}
+                {idx===2&&<div style={{position:'relative'}}><Store count={p<.28?'00:00':count(5-Math.floor((p-.28)*3))}/><div style={{position:'absolute',top:-20,right:-20,background:C.green,color:C.bg,borderRadius:100,padding:23,fontSize:58,fontWeight:900,transform:'rotate('+Math.min(360,p*900)+'deg)'}}>↻</div></div>}
+                {idx===3&&<div style={{width:850}}>{['SEE A DEADLINE','FEEL THE PRESSURE','SKIP THE COMPARISON'].map((q,i)=><div key={q} style={{opacity:clamp((p-i*.22)*7),marginBottom:25,padding:'44px 35px',background:i===2?'#391f27':C.panel,border:'2px solid '+(i===2?C.red:C.line),borderRadius:18,fontSize:48,fontWeight:900}}><span style={{color:C.red,marginRight:22}}>{String(i+1).padStart(2,'0')}</span>{q}</div>)}</div>}
+                {idx===4&&<div style={{width:840,background:C.panel,border:'2px solid '+C.line,padding:45,borderRadius:24}}><Pill text="CONSUMER PROTECTION"/><div style={{fontSize:39,color:C.soft,marginTop:42}}>European Commission • March 2026</div><div style={{fontSize:132,fontWeight:900,color:C.red,marginTop:35}}>18%</div><div style={{fontSize:49,lineHeight:1.16,fontWeight:800}}>of checked traders used pressure-selling techniques.</div><div style={{fontSize:37,color:C.soft,marginTop:30}}>Over half of those cases appeared misleading.</div><div style={{fontSize:25,color:C.soft,marginTop:35}}>Source: EU online sales sweep</div></div>}
+                {idx===5&&<div style={{width:830}}>{['CHECK THE DEADLINE','COMPARE THE PRICE','WALK AWAY IF RUSHED'].map((q,i)=><div key={q} style={{opacity:clamp((p-i*.22)*8),display:'flex',alignItems:'center',gap:25,marginBottom:28,border:'2px solid '+C.line,background:C.panel,borderRadius:18,padding:'40px 32px',fontSize:43,fontWeight:900}}><span style={{fontSize:57,color:C.green}}>✓</span>{q}</div>)}<div style={{fontSize:36,letterSpacing:1,color:C.soft,textAlign:'center',marginTop:40}}>QUESTION EVERYTHING.</div></div>}
+              </div>
+              <div style={{position:'absolute',left:80,right:100,bottom:260,minHeight:130,display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center'}}><span style={{fontSize:61,lineHeight:1.14,fontWeight:850,color:C.white,textShadow:'0 3px 8px #000',background:'#0b0e10e8',padding:'24px 30px',borderRadius:13}}>{cap}</span></div>
+              <div style={{position:'absolute',bottom:170,left:75,fontSize:23,letterSpacing:3,color:C.soft}}>{idx<3?'ILLUSTRATIVE DEMONSTRATION':'KNOW THE PATTERN. KEEP YOUR CHOICE.'}</div>
+              <Audio src={staticFile('socialfraud001/narration.wav')}/>
+            </Fill>
+          };
+          const Root=()=> <Composition id="SocialFraud001" component={Main} width={1080} height={1920} fps={30} durationInFrames={Math.ceil(data.duration*30)}/>;
+          registerRoot(Root);
+          TSX
+      - name: Render and verify
+        working-directory: OpenMontage/remotion-composer
+        shell: bash
+        run: |
+          npx remotion render src/socialfraud001.tsx SocialFraud001 ../../proof/socialfraud-001.mp4 --codec h264 --concurrency 4
+          ffprobe -v error -show_streams -show_format -of json ../../proof/socialfraud-001.mp4 > ../../proof/ffprobe.json
+          ffmpeg -v error -i ../../proof/socialfraud-001.mp4 -f null -
+          ffmpeg -hide_banner -i ../../proof/socialfraud-001.mp4 -af volumedetect -vn -f null - 2> ../../proof/audio-levels.txt
+          python - <<'PY'
+          import json,subprocess,pathlib
+          p=pathlib.Path('../../proof')
+          d=json.loads((p/'ffprobe.json').read_text())
+          v=next(s for s in d['streams'] if s['codec_type']=='video'); a=next(s for s in d['streams'] if s['codec_type']=='audio')
+          assert (v['width'],v['height'],v['codec_name'],a['codec_name'])==(1080,1920,'h264','aac')
+          timing=json.loads((p/'timing.json').read_text())
+          assert abs(float(d['format']['duration'])-timing['duration'])<1
+          for i,s in enumerate(timing['scenes']):
+              t=s['start']+s['duration']*.65
+              subprocess.run(['ffmpeg','-y','-v','error','-ss',str(t),'-i',str(p/'socialfraud-001.mp4'),'-frames:v','1','-vf','scale=360:-1',str(p/f'frame-{i}.png')],check=True)
+          print('PASS: video, audio, duration, full decode and six frame samples')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-pilot-001
+          path: proof/
+          retention-days: 7
