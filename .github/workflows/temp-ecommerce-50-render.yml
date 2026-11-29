@@ -1,0 +1,47 @@
+name: Parallel ecommerce reel rendering
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-ecommerce-50-render.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 22
+      matrix:
+        chunk: ["04","05","06","07","08","10","11","12","13","14","15","16"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-window-${{ matrix.chunk }}
+          run-id: 46311988108
+          github-token: ${{ github.token }}
+          path: window
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-transcript-${{ matrix.chunk }}
+          run-id: 46311988108
+          github-token: ${{ github.token }}
+          path: transcript
+      - name: Install rendering dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install numpy scipy opencv-python-headless pillow
+      - name: Render and validate
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: python temp_ecommerce_50_renderer.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reel50-render-${{ matrix.chunk }}
+          path: out/
+          compression-level: 0
+          retention-days: 2
