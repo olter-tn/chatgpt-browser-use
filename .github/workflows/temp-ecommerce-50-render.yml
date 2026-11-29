@@ -29,11 +29,14 @@ jobs:
           run-id: 46311988108
           github-token: ${{ github.token }}
           path: transcript
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install rendering dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg fonts-dejavu-core
-          python -m pip install numpy scipy opencv-python-headless pillow
+          python -m pip install 'numpy<2.3' scipy 'opencv-python-headless==4.11.0.86' pillow
       - name: Render and validate
         env:
           CHUNK: ${{ matrix.chunk }}
