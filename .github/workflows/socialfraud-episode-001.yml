@@ -6,14 +6,39 @@ on:
     paths: ['.github/workflows/socialfraud-episode-001.yml']
 permissions:
   contents: read
+  actions: write
+concurrency:
+  group: socialfraud-episode-001
+  cancel-in-progress: true
 jobs:
   produce:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Stop superseded stalled episode 001 run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          root="https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/46319323110"
+          headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"}
+          with urllib.request.urlopen(urllib.request.Request(root,headers=headers),timeout=15) as resp:
+              old=json.load(resp)
+          assert old["head_sha"]=="449590ffbbcaa3c4b7f63ff2a2099533d86317de"
+          if old["status"] in ("queued","in_progress","waiting","requested","pending"):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(root+"/cancel",data=b"",headers=headers,method="POST"),timeout=15) as resp:
+                      print("Superseded run cancellation requested:",resp.status)
+              except urllib.error.HTTPError as exc:
+                  if exc.code != 409: raise
+          else:
+              print("Prior run already finished:",old["conclusion"])
+          PY
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.4'
@@ -26,9 +51,10 @@ jobs:
           git -C OpenMontage remote add origin https://github.com/OpenMontageInc/OpenMontage.git
           git -C OpenMontage fetch --depth=1 origin 2e003e65fa99a0f329478a2c1cdcf26bc481933a
           git -C OpenMontage checkout --detach FETCH_HEAD
-          python -m pip install -r OpenMontage/requirements.txt 'google-genai==3.6.1'
+          python -m pip install -r OpenMontage/requirements.txt 'google-genai==3.6.1' 'faster-whisper>=1.2.1,<2'
           cd OpenMontage/remotion-composer && npm ci
       - name: Original script, Gemini narration and timing
+        timeout-minutes: 6
         working-directory: OpenMontage
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -50,18 +76,72 @@ jobs:
             ('TRIAL TRAPS','A free trial can quietly turn into a subscription. Check when and how it renews.'),
             ('TAKE BACK CONTROL','Before you pay, pause. Check the total, remove extras, and question the rush.')
           ]
+          import difflib, re
+          # One Gemini request instead of seven sequential requests, with a hard deadline.
+          script=' '.join(line for _,line in lines)
+          narration=p/'assets'/'full-narration.wav'
+          payload={'model_id':'gemini-3.8-flash-tts','voice_id':'Kore','text':script,'style':'Read the exact supplied words only, in clear natural American English with a confident investigative documentary tone. Brief natural pause between sentences. No additions.','output_path':str(narration)}
+          child="""
+          import json, os, sys
+          from tools.audio.gemini_tts import GeminiTTS
+          result=GeminiTTS().execute(json.loads(sys.stdin.read()))
+          if not result.success:
+              message=str(result.error or 'Gemini TTS failed')
+              key=os.environ.get('GEMINI_API_KEY','')
+              if key: message=message.replace(key,'[REDACTED]')
+              print(message[:800],file=sys.stderr,flush=True)
+              sys.exit(1)
+          print('Gemini narration returned',flush=True)
+          """
+          print('Requesting one Gemini narration, hard timeout 120 seconds',flush=True)
+          try:
+              subprocess.run([sys.executable,'-u','-c',child],input=json.dumps(payload),text=True,timeout=120,check=True)
+          except subprocess.TimeoutExpired:
+              raise RuntimeError('Gemini did not return within 120 seconds; stopping without retry to prevent duplicate cost.')
+          seconds=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(narration)]))
+          assert 15<seconds<120,seconds
+          print('Narration received:',seconds,'seconds; starting speech alignment',flush=True)
+          import shutil
+          shutil.copy2(narration,delivery/'full-narration.wav')
+          from faster_whisper import WhisperModel
+          model=WhisperModel('base.en',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=model.transcribe(str(narration),language='en',word_timestamps=True,beam_size=3,vad_filter=False)
+          words=[{'word':w.word.strip(),'start':float(w.start),'end':float(w.end)} for seg in segments for w in seg.words]
+          def tokens(text): return re.findall(r"[a-z0-9]+",text.lower())
+          expected=[]; starts=[]
+          for name,line in lines:
+              starts.append(len(expected))
+              expected.extend(tokens(line))
+          observed=[]; word_index=[]
+          for idx,w in enumerate(words):
+              for t in tokens(w['word']):
+                  observed.append(t); word_index.append(idx)
+          matcher=difflib.SequenceMatcher(None,expected,observed,autojunk=False)
+          ratio=matcher.ratio()
+          (delivery/'alignment.json').write_text(json.dumps({'match_ratio':ratio,'words':words,'expected_text':script},indent=2))
+          print('Transcript similarity:',ratio,flush=True)
+          assert ratio>=0.84,'Narration differs too much from script; review audio before proceeding.'
+          mapping={}
+          for block in matcher.get_matching_blocks():
+              for off in range(block.size):
+                  mapping[block.a+off]=word_index[block.b+off]
+          boundaries=[0.0]
+          for start in starts[1:]:
+              left=max(k for k in mapping if k<start); right=min(k for k in mapping if k>=start)
+              assert start-left<=3 and right-start<=2,'Scene alignment uncertain'
+              a=words[mapping[left]]['end']; b=words[mapping[right]]['start']
+              assert b-a<2.0,'Unexpectedly long pause or alignment gap'
+              cut=max(boundaries[-1]+0.1,(a+b)/2)
+              boundaries.append(cut)
+          boundaries.append(seconds)
           scenes=[]
           for i,(name,line) in enumerate(lines):
               path=p/'assets'/f'voice{i}.wav'
-              result=GeminiTTS().execute({'model_id':'gemini-3.8-flash-tts','voice_id':'Kore','text':line,'style':'Speak the exact supplied text only. Clear, engaging investigative documentary narrator. Natural conversational American English. Direct, slightly urgent but calm; crisp articulation and steady pacing. No added words, no introductions.','output_path':str(path)})
-              if not result.success:
-                  msg=str(result.error or 'TTS failed')
-                  key=os.environ.get('GEMINI_API_KEY','')
-                  if key: msg=msg.replace(key,'[REDACTED]')
-                  raise RuntimeError(msg[:800])
-              seconds=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(path)]))
-              assert seconds>0.5 and seconds<20,seconds
-              scenes.append({'label':name,'line':line,'frames':math.ceil((seconds+0.24)*30),'file':path.name,'duration':seconds})
+              duration=boundaries[i+1]-boundaries[i]
+              assert duration>0.5 and duration<25,duration
+              subprocess.run(['ffmpeg','-v','error','-y','-i',str(narration),'-ss',str(boundaries[i]),'-t',str(duration),'-c:a','pcm_s16le',str(path)],check=True)
+              scenes.append({'label':name,'line':line,'frames':math.ceil((duration+0.10)*30),'file':path.name,'duration':duration})
+              print('Aligned scene',i+1,round(duration,2),flush=True)
           (p/'props.json').write_text(json.dumps({'scenes':scenes},indent=2))
           (delivery/'script-and-timing.json').write_text(json.dumps({'voice':'Kore','model':'gemini-3.8-flash-tts','scenes':scenes,'sources':['https://www.ftc.gov/news-events/news/press-releases/2022/09/ftc-report-shows-rise-sophisticated-dark-patterns-designed-trick-trap-consumers','https://www.oecd.org/en/blogs/2024/09/six-dark-patterns-used-to-manipulate-you-when-shopping-online.html','https://www.gov.uk/government/publications/online-choice-architecture-how-digital-design-can-harm-competition-and-consumers/evidence-review-of-online-choice-architecture-and-consumer-and-competition-harm']},indent=2))
           print('Narration length:',sum(s['frames'] for s in scenes)/30)
