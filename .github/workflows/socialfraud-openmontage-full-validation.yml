@@ -1,0 +1,126 @@
+name: SocialFraud OpenMontage full validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-openmontage-full-validation.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Set up prerequisites and pinned source
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg make
+          git init OpenMontage
+          git -C OpenMontage remote add origin https://github.com/OpenMontageInc/OpenMontage.git
+          git -C OpenMontage fetch --depth=1 origin 2e003e65fa99a0f329478a2c1cdcf26bc481933a
+          git -C OpenMontage checkout --detach FETCH_HEAD
+          mkdir -p proof
+          git -C OpenMontage rev-parse HEAD > proof/source-commit.txt
+          { python --version; node --version; ffmpeg -version | head -1; } > proof/versions.txt
+      - name: Install and activate OpenMontage
+        working-directory: OpenMontage
+        shell: bash
+        run: |
+          make setup
+          source .venv/bin/activate
+          command -v piper
+          python -m piper.download_voices --download-dir "$HOME/.piper/models" en_US-lessac-medium
+          python -c 'from tools.tool_registry import registry; import json; registry.discover(); print(json.dumps(registry.support_envelope(), indent=2))' > ../proof/support-envelope.json
+          python -m pip freeze > ../proof/python-dependencies.txt
+      - name: Test offline narration and captions
+        working-directory: OpenMontage
+        shell: bash
+        run: |
+          source .venv/bin/activate
+          mkdir -p remotion-composer/public/socialfraud-smoke
+          python - <<'PY'
+          import json, subprocess, pathlib
+          from tools.audio.piper_tts import PiperTTS
+          dest=pathlib.Path('remotion-composer/public/socialfraud-smoke')
+          phrases=['This is a production test.', 'Original stories. Clear narration.']
+          paths=[]; durations=[]
+          for i,phrase in enumerate(phrases):
+              out=dest/f'part{i}.wav'
+              result=PiperTTS().execute({'text':phrase,'model':'en_US-lessac-medium','output_path':str(out)})
+              assert result.success, result.error
+              paths.append(out.resolve())
+              durations.append(float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(out)])))
+          listing=dest/'audio-list.txt'
+          listing.write_text(''.join("file '"+str(p)+"'\n" for p in paths))
+          subprocess.run(['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(listing),'-c:a','pcm_s16le',str(dest/'narration.wav')],check=True)
+          words=[]; cuts=[]; cursor=0
+          for i,(phrase,duration) in enumerate(zip(phrases,durations)):
+              # Smoke test: phrase-boundary timing is measured; individual word timing is estimated.
+              for j,word in enumerate(phrase.split()):
+                  words.append({'word':word,'startMs':round((cursor+duration*j/len(phrase.split()))*1000),'endMs':round((cursor+duration*(j+1)/len(phrase.split()))*1000)})
+              cuts.append({'id':f'smoke-{i}','source':'','type':'text_card','in_seconds':cursor,'out_seconds':cursor+duration,'text':['PRODUCTION TEST','SOCIALFRAUD'][i],'fontSize':70,'backgroundColor':'#101010','color':'#F1F1F1'})
+              cursor+=duration
+          props={'themeConfig':{'backgroundColor':'#101010','surfaceColor':'#181818','textColor':'#F1F1F1','primaryColor':'#E32D3C','accentColor':'#E32D3C','captionHighlightColor':'#E32D3C'},'cuts':cuts,'captions':words,'captionStyle':{'wordsPerPage':3,'fontSize':52,'bottomOffset':520},'overlays':[],'audio':{'narration':{'src':'socialfraud-smoke/narration.wav','volume':1}},'tailPaddingSeconds':0}
+          pathlib.Path('../proof/short-props.json').write_text(json.dumps(props,indent=2))
+          pathlib.Path('../proof/narration-report.json').write_text(json.dumps({'engine':'OpenMontage PiperTTS','model':'en_US-lessac-medium','phrase_durations_seconds':durations,'total_seconds':cursor,'caption_timing':'phrase durations measured; word timings estimated for smoke test'},indent=2))
+          PY
+          cp remotion-composer/public/socialfraud-smoke/narration.wav ../proof/narration.wav
+      - name: Render vertical OpenMontage test
+        working-directory: OpenMontage/remotion-composer
+        run: |
+          npx remotion render src/index.tsx Explainer ../../proof/vertical-test.mp4 --props ../../proof/short-props.json --codec h264 --width 1080 --height 1920 --concurrency 2
+      - name: Validate finished media
+        shell: bash
+        run: |
+          ffprobe -v error -show_format -show_streams -of json proof/vertical-test.mp4 > proof/vertical-ffprobe.json
+          ffmpeg -v error -i proof/vertical-test.mp4 -f null -
+          ffmpeg -hide_banner -i proof/vertical-test.mp4 -af volumedetect -vn -f null - 2> proof/audio-levels.txt
+          ffmpeg -v error -ss 1 -i proof/vertical-test.mp4 -frames:v 1 proof/vertical-frame.png
+          python - <<'PY'
+          import json,pathlib,re
+          p=pathlib.Path('proof')
+          d=json.loads((p/'vertical-ffprobe.json').read_text())
+          v=next(s for s in d['streams'] if s['codec_type']=='video')
+          a=next(s for s in d['streams'] if s['codec_type']=='audio')
+          assert (v['width'],v['height'],v['codec_name'])==(1080,1920,'h264')
+          assert a['codec_name']=='aac'
+          levels=(p/'audio-levels.txt').read_text()
+          m=re.search(r'mean_volume: (-?[\d.]+) dB',levels)
+          assert m and -55<float(m.group(1))<0, levels
+          print('PASS: 1080x1920 H.264, AAC, full decode, audible audio')
+          PY
+      - name: Upload media validation evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: socialfraud-full-validation
+          path: proof/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Build portable offline runtime
+        working-directory: OpenMontage
+        shell: bash
+        run: |
+          source .venv/bin/activate
+          mkdir -p ../portable/wheels ../portable/voice
+          python -m pip wheel -r requirements.txt piper-tts --wheel-dir ../portable/wheels
+          cp "$HOME/.piper/models/en_US-lessac-medium.onnx" "$HOME/.piper/models/en_US-lessac-medium.onnx.json" ../portable/voice/
+          git archive --format=tar.gz --output=../portable/openmontage-source.tar.gz HEAD
+          tar -czf ../portable/remotion-node-modules.tar.gz -C remotion-composer node_modules
+          tar -czf ../portable/node-runtime.tar.gz -C "$(dirname "$(dirname "$(command -v node)")")" bin lib include share
+          du -sh ../portable/*
+      - name: Upload portable runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-openmontage-offline-runtime
+          path: portable/
+          compression-level: 0
+          retention-days: 7
