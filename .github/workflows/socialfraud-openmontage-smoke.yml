@@ -1,0 +1,56 @@
+name: SocialFraud OpenMontage setup test
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-openmontage-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+      - name: Install system prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg make
+          python --version
+          node --version
+          ffmpeg -version | head -1
+      - name: Fetch pinned OpenMontage source
+        run: |
+          git init OpenMontage
+          git -C OpenMontage remote add origin https://github.com/OpenMontageInc/OpenMontage.git
+          git -C OpenMontage fetch --depth=1 origin 2e003e65fa99a0f329478a2c1cdcf26bc481933a
+          git -C OpenMontage checkout --detach FETCH_HEAD
+          git -C OpenMontage rev-parse HEAD
+      - name: Install and discover capabilities
+        working-directory: OpenMontage
+        run: |
+          make setup
+          mkdir -p ../proof
+          .venv/bin/python -c 'from tools.tool_registry import registry; import json; registry.discover(); print(json.dumps(registry.support_envelope(), indent=2))' > ../proof/support-envelope.json
+          .venv/bin/python render_demo.py --list
+      - name: Render zero-key demo
+        working-directory: OpenMontage
+        run: |
+          .venv/bin/python render_demo.py world-in-numbers
+          cp projects/demos/renders/world-in-numbers.mp4 ../proof/demo.mp4
+          ffprobe -v error -show_format -show_streams -of json ../proof/demo.mp4 > ../proof/ffprobe.json
+          git rev-parse HEAD > ../proof/source-commit.txt
+      - name: Upload setup evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: socialfraud-openmontage-proof
+          path: proof/
+          if-no-files-found: warn
+          retention-days: 1
