@@ -7,29 +7,60 @@ on:
 permissions:
   contents: read
 jobs:
-  inventory:
+  research:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        id: [pqPdwpb5JpU, YanxK3N4u64, VsFg_Qhj3-0, oaONtEenqQg]
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install tools
         run: |
-          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          python -m pip install -U --pre 'yt-dlp[default]' faster-whisper
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-      - name: Enumerate public long-form uploads
+      - name: Download public video for analysis
+        env:
+          ID: ${{ matrix.id }}
         run: |
+          set -euo pipefail
           mkdir -p research
-          python3 -m yt_dlp --flat-playlist --dump-single-json --ignore-errors 'https://www.youtube.com/@EzzayDah/videos' > research/inventory.json
-          python3 - <<'PY'
-          import json
-          d=json.load(open('research/inventory.json'))
-          for e in d.get('entries',[]):
-              print(e.get('id'), e.get('duration'), e.get('view_count'), e.get('title'))
+          URL="https://www.youtube.com/watch?v=$ID"
+          python -m yt_dlp --remote-components ejs:github --js-runtimes deno --no-playlist --write-info-json --write-thumbnail -f '18/b[height<=480]/bv*[height<=480]+ba' --merge-output-format mp4 -o 'research/%(id)s.%(ext)s' "$URL"
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height -of json "research/$ID.mp4" > "research/$ID.probe.json"
+      - name: Analyze audio and visual structure
+        env:
+          ID: ${{ matrix.id }}
+          OMP_NUM_THREADS: '4'
+        run: |
+          ffmpeg -hide_banner -loglevel error -i "research/$ID.mp4" -vf "fps=1/12,scale=240:-1,tile=5x5" -frames:v 4 "research/$ID-sheet-%02d.jpg"
+          ffmpeg -hide_banner -i "research/$ID.mp4" -vf "select='gt(scene,0.3)',showinfo" -an -f null - 2> "research/$ID-scenes.log"
+          python - <<'PY'
+          import os, json
+          from faster_whisper import WhisperModel
+          i=os.environ['ID']
+          model=WhisperModel('small',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,info=model.transcribe(f'research/{i}.mp4',language='ar',beam_size=3,vad_filter=True)
+          with open(f'research/{i}.transcript.txt','w',encoding='utf-8') as f:
+              for s in segments:
+                  line=f'[{s.start:.1f}-{s.end:.1f}] {s.text.strip()}'
+                  print(line,flush=True)
+                  f.write(line+'\n')
           PY
-      - name: Upload inventory
+      - name: Upload research evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ezzaydah-long-form-inventory
-          path: research/inventory.json
-          if-no-files-found: error
+          name: ezzaydah-${{ matrix.id }}-research
+          path: |
+            research/*.json
+            research/*.jpg
+            research/*.webp
+            research/*.txt
+            research/*.log
+          if-no-files-found: warn
           retention-days: 1
