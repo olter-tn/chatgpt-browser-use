@@ -1,0 +1,84 @@
+name: SocialFraud Gemini 3.8 TTS validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-gemini-tts-test.yml'
+permissions:
+  contents: read
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify secure credential is configured
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Set the GEMINI_API_KEY repository Actions secret before running this test."
+            exit 1
+          fi
+          echo "Credential configured; value will not be printed."
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned OpenMontage
+        shell: bash
+        run: |
+          git init OpenMontage
+          git -C OpenMontage remote add origin https://github.com/OpenMontageInc/OpenMontage.git
+          git -C OpenMontage fetch --depth=1 origin 2e003e65fa99a0f329478a2c1cdcf26bc481933a
+          git -C OpenMontage checkout --detach FETCH_HEAD
+          python -m pip install -r OpenMontage/requirements.txt 'google-genai==3.6.1'
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          mkdir -p proof
+      - name: Generate a short voice sample using OpenMontage
+        working-directory: OpenMontage
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_GENAI_API_VERSION: v1beta
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, sys
+          from tools.audio.gemini_tts import GeminiTTS
+          result=GeminiTTS().execute({
+              'model_id':'gemini-3.8-flash-tts',
+              'voice_id':'Kore',
+              'text':'SocialFraud. Think critically, question assumptions, and verify the evidence.',
+              'style':'Natural, clear, measured documentary narration with subtle emphasis.',
+              'output_path':'../proof/gemini-test.wav'
+          })
+          if not result.success:
+              msg=str(result.error or 'Unknown TTS error')
+              key=os.environ.get('GEMINI_API_KEY','')
+              if key: msg=msg.replace(key,'[REDACTED]')
+              print('Gemini TTS failed:',msg[:1000],file=sys.stderr)
+              sys.exit(1)
+          print('Gemini TTS audio returned successfully.')
+          PY
+      - name: Verify decoded audio
+        shell: bash
+        run: |
+          ffprobe -v error -show_format -show_streams -of json proof/gemini-test.wav > proof/ffprobe.json
+          ffmpeg -v error -i proof/gemini-test.wav -f null -
+          ffmpeg -hide_banner -i proof/gemini-test.wav -af volumedetect -f null - 2> proof/audio-levels.txt
+          python - <<'PY'
+          import json,re
+          d=json.load(open('proof/ffprobe.json'))
+          assert any(s.get('codec_type')=='audio' for s in d['streams'])
+          assert float(d['format']['duration'])>1
+          levels=open('proof/audio-levels.txt').read()
+          m=re.search(r'mean_volume: (-?[\d.]+) dB',levels)
+          assert m and -55<float(m.group(1))<0
+          print('PASS: Gemini narration is audible and decodes correctly.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-gemini-tts-proof
+          path: proof/
+          retention-days: 7
