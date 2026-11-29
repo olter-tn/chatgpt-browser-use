@@ -81,23 +81,76 @@ jobs:
           script=' '.join(line for _,line in lines)
           narration=p/'assets'/'full-narration.wav'
           payload={'model_id':'gemini-3.8-flash-tts','voice_id':'Kore','text':script,'style':'Read the exact supplied words only, in clear natural American English with a confident investigative documentary tone. Brief natural pause between sentences. No additions.','output_path':str(narration)}
-          child="""
-          import json, os, sys
+          child=r"""
+          import json, os, sys, time, base64, wave, io, re, pathlib, requests
           from tools.audio.gemini_tts import GeminiTTS
-          result=GeminiTTS().execute(json.loads(sys.stdin.read()))
-          if not result.success:
-              message=str(result.error or 'Gemini TTS failed')
-              key=os.environ.get('GEMINI_API_KEY','')
-              if key: message=message.replace(key,'[REDACTED]')
-              print(message[:800],file=sys.stderr,flush=True)
-              sys.exit(1)
+          p=json.loads(sys.stdin.read())
+          body=GeminiTTS().build_request(p)
+          # Keep OpenMontage's speech settings; use streaming REST transport without SDK retries.
+          body.update({'stream':True,'store':False})
+          target='https://generativelanguage.googleapis.com/v1beta/interactions'
+          started=time.monotonic()
+          with requests.Session() as session:
+              session.mount('https://',requests.adapters.HTTPAdapter(max_retries=0))
+              with session.post(target,headers={'x-goog-api-key':os.environ['GEMINI_API_KEY'],'Content-Type':'application/json','Accept':'text/event-stream','Api-Revision':'2026-05-20'},json=body,stream=True,timeout=(15,60)) as res:
+                  print('Gemini HTTP status:',res.status_code,'Retry-After:',res.headers.get('Retry-After','none'),flush=True)
+                  if not res.ok:
+                      message=res.text.replace(os.environ['GEMINI_API_KEY'],'[REDACTED]')
+                      print('Gemini response:',message[:1400],file=sys.stderr,flush=True)
+                      sys.exit(1)
+                  chunks=[]; finished=False; mime=None
+                  for line in res.iter_lines(chunk_size=1024,decode_unicode=True):
+                      if isinstance(line,bytes): line=line.decode('utf-8')
+                      if not line or not line.startswith('data:'): continue
+                      raw=line[5:].strip()
+                      if raw=='[DONE]': break
+                      event=json.loads(raw)
+                      kind=event.get('event_type')
+                      if kind=='error':
+                          print('Gemini streaming error:',str(event.get('error'))[:800],flush=True)
+                          sys.exit(1)
+                      if kind=='step.delta':
+                          delta=event.get('delta',{})
+                          if delta.get('type')=='audio' and delta.get('data'):
+                              if not chunks: print('First audio after',round(time.monotonic()-started,2),'seconds',flush=True)
+                              chunks.append(base64.b64decode(delta['data']))
+                              mime=delta.get('mime_type') or mime
+                      if kind=='interaction.completed':
+                          status=event.get('interaction',{}).get('status')
+                          finished=status in ('completed','succeeded',None)
+                          break
+                  if not chunks or not finished: raise RuntimeError('Incomplete Gemini audio stream; refusing to render.')
+          audio=b''.join(chunks)
+          print('Received audio chunks:',len(chunks),'bytes:',len(audio),'mime:',mime,flush=True)
+          out=pathlib.Path(p['output_path'])
+          if audio.startswith(b'RIFF'):
+              if all(c.startswith(b'RIFF') for c in chunks):
+                  pcm=[]
+                  params=None
+                  for chunk in chunks:
+                      with wave.open(io.BytesIO(chunk),'rb') as w:
+                          this=(w.getnchannels(),w.getsampwidth(),w.getframerate())
+                          if params is None: params=this
+                          assert params==this
+                          pcm.append(w.readframes(w.getnframes()))
+                  with wave.open(str(out),'wb') as w:
+                      w.setnchannels(params[0]); w.setsampwidth(params[1]); w.setframerate(params[2]); w.writeframes(b''.join(pcm))
+              else:
+                  out.write_bytes(audio)
+          else:
+              # Gemini raw PCM audio is signed 16-bit little-endian mono; use declared rate if present.
+              if mime and not any(x in mime.lower() for x in ('pcm','l16','raw')): raise RuntimeError('Unsupported streamed audio format: '+mime)
+              rate_match=re.search(r'rate=(\d+)',mime or '')
+              rate=int(rate_match.group(1)) if rate_match else 24000
+              with wave.open(str(out),'wb') as w:
+                  w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(audio)
           print('Gemini narration returned',flush=True)
           """
-          print('Requesting one Gemini narration, hard timeout 120 seconds',flush=True)
+          print('Requesting Gemini REST streaming narration; no automatic retries',flush=True)
           try:
-              subprocess.run([sys.executable,'-u','-c',child],input=json.dumps(payload),text=True,timeout=120,check=True)
+              subprocess.run([sys.executable,'-u','-c',child],input=json.dumps(payload),text=True,timeout=180,check=True)
           except subprocess.TimeoutExpired:
-              raise RuntimeError('Gemini did not return within 120 seconds; stopping without retry to prevent duplicate cost.')
+              raise RuntimeError('Gemini streaming request exceeded 180 seconds; stopping without retry.')
           seconds=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(narration)]))
           assert 15<seconds<120,seconds
           print('Narration received:',seconds,'seconds; starting speech alignment',flush=True)
