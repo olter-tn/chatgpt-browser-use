@@ -1,0 +1,38 @@
+name: Build portable SAU sandbox runtime
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/sau-sandbox-bootstrap.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: astral-sh/setup-uv@v6
+      - name: Build portable Python and uploader
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p bundle/python bundle/deps
+          export UV_PYTHON_INSTALL_DIR="$PWD/bundle/python"
+          uv python install 3.12
+          PY="$(uv python find --managed-python 3.12)"
+          "$PY" --version
+          git clone --depth 1 https://github.com/dreammis/social-auto-upload.git bundle/app
+          git -C bundle/app rev-parse HEAD > bundle/upstream-commit.txt
+          rm -rf bundle/app/.git
+          cp bundle/app/conf.example.py bundle/app/conf.py
+          uv pip install --python "$PY" --target "$PWD/bundle/deps" "$PWD/bundle/app"
+          export PYTHONPATH="$PWD/bundle/app:$PWD/bundle/deps"
+          "$PY" -m sau_cli youtube --help
+          "$PY" -m sau_cli youtube upload-video --help
+          "$PY" -c 'import patchright, cv2, requests; print("Dependencies OK")'
+          tar -czf sau-linux-x64.tar.gz -C bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sau-linux-x64
+          path: sau-linux-x64.tar.gz
+          retention-days: 1
