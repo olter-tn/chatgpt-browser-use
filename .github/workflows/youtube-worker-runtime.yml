@@ -1,0 +1,27 @@
+name: Package Cloudflare Worker test runtime
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/youtube-worker-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          mkdir runtime
+          cd runtime
+          npm init -y
+          npm install --save-exact wrangler@4
+          node_modules/.bin/wrangler --version
+          tar -czf ../worker-runtime.tgz package.json package-lock.json node_modules
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-runtime
+          path: worker-runtime.tgz
+          retention-days: 1
