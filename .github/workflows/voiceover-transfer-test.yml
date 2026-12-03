@@ -1,4 +1,4 @@
-name: Align verified original narration
+name: Align historical reel narration
 on:
   push:
     branches: [master]
@@ -7,44 +7,28 @@ on:
 permissions:
   contents: read
 jobs:
-  transfer:
+  align:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Download complete narration
+      - name: Obtain narration and speech model
         run: |
           set -euo pipefail
-          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/eab2f0f5328c4c9daaa470d6495cf217'
-          mkdir -p assets
-          for i in {1..60}; do
-            if curl -fsSL "$base/audio.wav" -o assets/narration.wav; then break; fi
-            sleep 3
-          done
-          test -s assets/narration.wav
-          curl -fsSL "$base/segments.srt" -o assets/segments.srt
-          curl -fsSL "$base/script.txt" -o assets/script.txt
-          curl -fsSL https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-ExtraBold.ttf -o assets/Poppins-ExtraBold.ttf
-      - name: Derive speech word timestamps
-        continue-on-error: false
-        run: |
-          python3 -m venv .venv
-          .venv/bin/pip install -q faster-whisper
-          .venv/bin/python - <<'PY'
+          curl -fsSL --retry 3 'https://gemini-voiceover-engine.gasssabomar.workers.dev/job/eab2f0f5328c4c9daaa470d6495cf217/audio.wav' -o narration.wav
+          python3 -m venv /tmp/alignenv
+          /tmp/alignenv/bin/pip install -q faster-whisper
+          /tmp/alignenv/bin/python - <<'PY'
           from faster_whisper import WhisperModel
-          import numpy as np, wave
           import json
-          m=WhisperModel("small.en", device="cpu",compute_type="int8")
-          with wave.open("assets/narration.wav","rb") as f:
-              sr=f.getframerate(); raw=np.frombuffer(f.readframes(f.getnframes()),dtype="<i2").astype(np.float32)/32768
-          audio=np.interp(np.arange(round(len(raw)*16000/sr))*sr/16000,np.arange(len(raw)),raw).astype(np.float32)
-          segs,info=m.transcribe(audio,language="en",word_timestamps=True,beam_size=5,condition_on_previous_text=False)
-          words=[{"word":w.word.strip(),"start":w.start,"end":w.end,"probability":w.probability} for s in segs for w in s.words]
-          open("assets/asr_words.json","w").write(json.dumps(words))
+          model=WhisperModel("small.en",device="cpu",compute_type="int8",cpu_threads=4)
+          segments,_=model.transcribe("narration.wav",language="en",word_timestamps=True,beam_size=5,condition_on_previous_text=False)
+          words=[dict(word=w.word,start=w.start,end=w.end,probability=w.probability) for s in segments for w in s.words]
+          with open("words.json","w") as f: json.dump(words,f,indent=2)
           print(len(words))
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: mehmed-v2-alignment-pcm
-          path: assets/
+          name: mehmed-word-alignment
+          path: words.json
           retention-days: 1
           if-no-files-found: error
