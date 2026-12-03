@@ -1,0 +1,23 @@
+name: Transfer voiceover test
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/voiceover-transfer-test.yml'
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download generated test audio
+        run: |
+          curl --fail --silent --show-error --location --retry 3 'https://gemini-voiceover-engine.gasssabomar.workers.dev/job/9d4196b85bb54e9f94942a451c6ecad2/audio.wav' -o gemini-test.wav
+          python3 -c "import wave; w=wave.open('gemini-test.wav'); print(w.getparams()); assert w.getnframes()>0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemini-voiceover-test
+          path: gemini-test.wav
+          retention-days: 1
+          if-no-files-found: error
