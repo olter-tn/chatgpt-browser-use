@@ -1,4 +1,4 @@
-name: Transfer voiceover test
+name: Transfer historical short assets
 on:
   push:
     branches: [master]
@@ -11,13 +11,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Download generated test audio
+      - name: Fetch generated narration and rendering dependency
+        shell: bash
         run: |
-          curl --fail --silent --show-error --location --retry 3 'https://gemini-voiceover-engine.gasssabomar.workers.dev/job/9d4196b85bb54e9f94942a451c6ecad2/audio.wav' -o gemini-test.wav
-          python3 -c "import wave; w=wave.open('gemini-test.wav'); print(w.getparams()); assert w.getnframes()>0"
+          set -euo pipefail
+          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/b4b62892c7ce4fcab42f8d1713fb24ab'
+          mkdir -p assets
+          for i in {1..30}; do
+            if curl -fsSL "$base/audio.wav" -o assets/narration.wav; then break; fi
+            sleep 3
+          done
+          test -s assets/narration.wav
+          curl -fsSL "$base/segments.srt" -o assets/segments.srt
+          curl -fsSL "$base/script.txt" -o assets/script.txt
+          curl -fsSL https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js -o assets/three.module.js
+          curl -fsSL https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-ExtraBold.ttf -o assets/Poppins-ExtraBold.ttf
+          python3 -c "import wave; w=wave.open('assets/narration.wav'); print(w.getparams()); assert w.getnframes()>0"
       - uses: actions/upload-artifact@v4
         with:
-          name: gemini-voiceover-test
-          path: gemini-test.wav
+          name: khalid-short-assets
+          path: assets/
           retention-days: 1
           if-no-files-found: error
