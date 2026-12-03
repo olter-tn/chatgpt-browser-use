@@ -21,6 +21,7 @@ jobs:
           curl -fsSL --retry 3 "$base/audio.wav" -o original.wav
           curl -fsSL "$base/script.txt" -o script.txt
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy
           python - <<'PY'
           import torch,torchaudio,numpy as np,wave,json,re
           torch.set_num_threads(4)
