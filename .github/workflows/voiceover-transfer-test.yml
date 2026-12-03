@@ -31,10 +31,12 @@ jobs:
           .venv/bin/pip install -q faster-whisper
           .venv/bin/python - <<'PY'
           from faster_whisper import WhisperModel
-          import numpy as np, subprocess
+          import numpy as np, wave
           import json
           m=WhisperModel("small.en", device="cpu",compute_type="int8")
-          audio=np.frombuffer(subprocess.check_output(["ffmpeg","-v","error","-i","assets/narration.wav","-ar","16000","-ac","1","-f","f32le","-"]),dtype=np.float32)
+          with wave.open("assets/narration.wav","rb") as f:
+              sr=f.getframerate(); raw=np.frombuffer(f.readframes(f.getnframes()),dtype="<i2").astype(np.float32)/32768
+          audio=np.interp(np.arange(round(len(raw)*16000/sr))*sr/16000,np.arange(len(raw)),raw).astype(np.float32)
           segs,info=m.transcribe(audio,language="en",word_timestamps=True,beam_size=5,condition_on_previous_text=False)
           words=[{"word":w.word.strip(),"start":w.start,"end":w.end,"probability":w.probability} for s in segs for w in s.words]
           open("assets/asr_words.json","w").write(json.dumps(words))
@@ -42,7 +44,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: mehmed-v2-alignment
+          name: mehmed-v2-alignment-pcm
           path: assets/
           retention-days: 1
           if-no-files-found: error
