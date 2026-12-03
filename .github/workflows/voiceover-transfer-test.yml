@@ -1,4 +1,4 @@
-name: Transfer revised reel narration and speech alignment
+name: Align verified original narration
 on:
   push:
     branches: [master]
@@ -14,7 +14,7 @@ jobs:
       - name: Download complete narration
         run: |
           set -euo pipefail
-          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/52afc9e9dff149f78caf331d960fcf65'
+          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/eab2f0f5328c4c9daaa470d6495cf217'
           mkdir -p assets
           for i in {1..60}; do
             if curl -fsSL "$base/audio.wav" -o assets/narration.wav; then break; fi
