@@ -1,0 +1,31 @@
+name: Offline neural TTS dependency bundle
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/offline-tts-dependencies.yml']
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download public dependencies only
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p deps/wheels deps/models
+          python -m pip download --only-binary=:all: --no-deps -d deps/wheels 'sherpa-onnx==1.13.4'
+          curl -fL --retry 2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2 -o deps/models/kitten.tar.bz2
+          curl -fL --retry 2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 -o deps/models/kokoro.tar.bz2
+          (cd deps && sha256sum wheels/* models/* > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-tts-public-deps
+          path: deps/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
