@@ -1,4 +1,4 @@
-name: Verify narration with transcript-constrained alignment
+name: Transfer Qutuz narration and alignment
 on:
   push:
     branches: [master]
@@ -6,20 +6,40 @@ on:
 permissions:
   contents: read
 jobs:
-  align:
+  transfer:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Acoustic verification
+      - name: Download generated narration
         shell: bash
         run: |
           set -euo pipefail
-          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/eab2f0f5328c4c9daaa470d6495cf217'
-          curl -fsSL --retry 3 "$base/audio.wav" -o original.wav
-          curl -fsSL "$base/script.txt" -o script.txt
+          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/fc5f07bc2f4147ee9772a7e9483c1427'
+          mkdir -p assets
+          for i in {1..60}; do
+            if curl -fsSL --connect-timeout 15 --max-time 90 "$base/audio.wav" -o assets/narration.tmp; then
+              mv assets/narration.tmp assets/narration.wav; break
+            fi
+            sleep 5
+          done
+          test -s assets/narration.wav
+          curl -fsSL "$base/segments.srt" -o assets/segments.srt
+          curl -fsSL "$base/script.txt" -o assets/script.txt
+          cp assets/narration.wav original.wav
+          cp assets/script.txt script.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qutuz-narration
+          path: assets/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Transcript constrained acoustic alignment
+        shell: bash
+        run: |
+          set -euo pipefail
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
           pip install -q numpy
           python - <<'PY'
@@ -28,7 +48,7 @@ jobs:
           with wave.open('original.wav','rb') as f:
               rate=f.getframerate()
               signal=np.frombuffer(f.readframes(f.getnframes()),dtype='<i2').copy().astype(np.float32)/32768
-          signal=signal[round(rate*5.58):]
+          
           wave16=torchaudio.functional.resample(torch.from_numpy(signal)[None,:],rate,16000)
           bundle=torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H
           model=bundle.get_model().eval()
@@ -38,7 +58,7 @@ jobs:
               emission,_=model(wave16)
               emission=emission.log_softmax(-1)[0].cpu()
           raw=open('script.txt').read().split('\n\n')
-          text='He sends his ships over a hill. '+' '.join(raw[1:])
+          text=' '.join(raw)
           words=re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?",text)
           tokenstr='|'.join(w.upper() for w in words)
           targets=[lookup[c] for c in tokenstr]
@@ -70,9 +90,9 @@ jobs:
           json.dump(dict(words=out,asr=hyp,expected=text,model='WAV2VEC2_ASR_BASE_960H',frameSeconds=seconds),open('forced_alignment.json','w'),indent=2)
           print(len(out),hyp)
           PY
+
       - uses: actions/upload-artifact@v4
         with:
-          name: mehmed-forced-alignment
+          name: qutuz-alignment
           path: forced_alignment.json
           retention-days: 1
-          if-no-files-found: error
