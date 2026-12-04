@@ -1,0 +1,48 @@
+name: Mansa Musa narration transfer
+on:
+  push:
+    branches: [crazy-but-happened-storage]
+    paths: ['.github/workflows/mansa-narration.yml']
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Retrieve narration
+        run: |
+          set -euo pipefail
+          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/a8fb13b037544a0b9954a821fa0252b1'
+          mkdir -p assets
+          for i in {1..60}; do
+            if curl -fsSL "$base/audio.wav" -o assets/narration.wav; then break; fi
+            sleep 4
+          done
+          test -s assets/narration.wav
+          curl -fsSL "$base/segments.srt" -o assets/segments.srt
+          curl -fsSL "$base/script.txt" -o assets/script.txt
+      - name: Acoustic word timestamps
+        continue-on-error: true
+        run: |
+          pip install -q faster-whisper scipy
+          python - <<'PY'
+          import wave,numpy as np,json
+          from scipy.signal import resample_poly
+          from faster_whisper import WhisperModel
+          with wave.open('assets/narration.wav','rb') as w:
+              y=np.frombuffer(w.readframes(w.getnframes()),dtype='<i2').astype(np.float32)/32768
+          y=resample_poly(y,2,3).astype(np.float32)
+          model=WhisperModel('small.en',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=model.transcribe(y,language='en',word_timestamps=True,beam_size=5,condition_on_previous_text=False)
+          json.dump([dict(word=w.word,start=w.start,end=w.end,probability=w.probability) for s in segments for w in s.words],open('assets/words.json','w'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mansa-musa-narration
+          path: assets/
+          retention-days: 1
+          if-no-files-found: error
