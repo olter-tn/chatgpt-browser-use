@@ -1,0 +1,86 @@
+name: Eclipse narration transfer
+on:
+  push:
+    branches: [crazy-but-happened-storage]
+    paths: ['.github/workflows/eclipse-narration.yml']
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Retrieve narration
+        run: |
+          set -euo pipefail
+          base='https://assets.vidiq.com/voiceovers/9852cef1-97fb-4dab-b125-6004f02a98d4/e8489b54-484a-4260-9eed-9c0f45cb7f6c.mp3'
+          mkdir -p assets
+          curl -fsSL --retry 3 "$base" -o assets/narration.mp3
+          test -s assets/narration.mp3
+      - name: Acoustic word timestamps
+        continue-on-error: true
+        run: |
+          pip install -q faster-whisper scipy numpy
+          python - <<'PY'
+          import wave,numpy as np,json
+          from scipy.signal import resample_poly
+          from faster_whisper import WhisperModel
+          import av
+          c=av.open('assets/narration.mp3')
+          rs=av.AudioResampler(format='s16',layout='mono',rate=16000)
+          blocks=[]
+          for f in c.decode(audio=0):
+              for g in rs.resample(f): blocks.append(g.to_ndarray().flatten())
+          for g in rs.resample(None): blocks.append(g.to_ndarray().flatten())
+          y=np.concatenate(blocks).astype(np.float32)/32768
+          model=WhisperModel('small.en',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=model.transcribe(y,language='en',word_timestamps=True,beam_size=5,condition_on_previous_text=False)
+          json.dump([dict(word=w.word,start=w.start,end=w.end,probability=w.probability) for s in segments for w in s.words],open('assets/words.json','w'))
+          PY
+      - name: Exact transcript alignment
+        run: |
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python - <<'PY'
+          import torch,torchaudio,numpy as np,json,re,av
+          torch.set_num_threads(4)
+          c=av.open('assets/narration.mp3')
+          rs=av.AudioResampler(format='s16',layout='mono',rate=16000)
+          blocks=[]
+          for f in c.decode(audio=0):
+              for g in rs.resample(f): blocks.append(g.to_ndarray().flatten())
+          for g in rs.resample(None): blocks.append(g.to_ndarray().flatten())
+          y=np.concatenate(blocks).astype(np.float32)/32768
+          text="""Two astronomers use the Moon to work out how far east one city is from another. They never need to meet. It's the year nine ninety-seven. Al-Biruni is in Kath, in Central Asia. Abu al-Wafa is in Baghdad. Before a lunar eclipse, they arrange to watch it together. On May twenty-fourth, the Earth's shadow moves across the Moon. Both astronomers record the event using their own local time. But their observations give different times for the same eclipse. Why? The Earth rotates. Farther east, the Sun reaches its highest point earlier. Local solar time is different. An eclipse gives both observers a shared event. The difference between their local times reveals their difference in longitude. The Earth turns fifteen degrees in one hour. Their result is about one hour apart. That's roughly fifteen degrees of longitude. More than a thousand years ago, two scientists used a shadow in the sky to help map the Earth. Crazy but happened."""
+          words=re.findall(r"[A-Za-z]+(?:[-'][A-Za-z]+)*",text)
+          bundle=torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H
+          model=bundle.get_model().eval(); labels=bundle.get_labels(); lookup={c:i for i,c in enumerate(labels)}
+          with torch.inference_mode():
+              emission,_=model(torch.from_numpy(y)[None,:]); logp=emission.log_softmax(-1)[0].numpy()
+          clean=[w.upper().replace('-','|') for w in words]
+          tokenstr='|'.join(clean); targets=[lookup[c] for c in tokenstr]
+          states=np.zeros(2*len(targets)+1,dtype=np.int64);states[1::2]=targets
+          T,S=len(logp),len(states);prev=np.full(S,-1e30);prev[0]=logp[0,0];prev[1]=logp[0,states[1]]
+          back=np.zeros((T,S),np.int8); allowed=np.zeros(S,dtype=bool);allowed[2:]=(states[2:]!=0)&(states[2:]!=states[:-2])
+          for t in range(1,T):
+              one=np.r_[-1e30,prev[:-1]];two=np.r_[-1e30,-1e30,prev[:-2]];two[~allowed]=-1e30
+              choices=np.stack([prev,one,two]);which=choices.argmax(0);back[t]=which;prev=choices[which,np.arange(S)]+logp[t,states]
+          state=S-1 if prev[-1]>=prev[-2] else S-2;path=np.zeros(T,np.int32)
+          for t in range(T-1,-1,-1):
+              path[t]=state
+              if t:state=int(state)-int(back[t,state])
+          sec=len(y)/16000/T;out=[];k=0
+          for word,cl in zip(words,clean):
+              inds=np.where((path>=2*k+1)&(path<=2*(k+len(cl)-1)+1)&(path%2==1))[0]
+              out.append(dict(word=word,start=float(inds[0]*sec),end=float((inds[-1]+1)*sec),confidence=float(np.exp(logp[inds,states[path[inds]]].mean()))));k+=len(cl)+1
+          json.dump(dict(words=out,model='WAV2VEC2_ASR_BASE_960H',frameSeconds=sec),open('assets/forced_alignment.json','w'),indent=2)
+          print(len(out))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eclipse-narration
+          path: assets/
+          retention-days: 1
+          if-no-files-found: error
