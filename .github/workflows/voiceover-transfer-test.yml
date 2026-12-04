@@ -1,4 +1,4 @@
-name: Transfer Jazari narration and alignment
+name: Jazari offline neural voice fallback
 on:
   push:
     branches: [master]
@@ -6,41 +6,49 @@ on:
 permissions:
   contents: read
 jobs:
-  transfer:
+  voice:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Download generated narration
+      - name: Synthesize original narration
         shell: bash
         run: |
           set -euo pipefail
-          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/41b32fdb30e84135a7b22c2eeea5b07f'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q kokoro==0.9.4 soundfile numpy
           mkdir -p assets
-          for i in {1..90}; do
-            if curl -fsSL --connect-timeout 15 --max-time 90 "$base/audio.wav" -o assets/narration.tmp; then
-              mv assets/narration.tmp assets/narration.wav; break
-            fi
-            sleep 5
-          done
-          test -s assets/narration.wav
-          curl -fsSL "$base/segments.srt" -o assets/segments.srt
-          curl -fsSL "$base/script.txt" -o assets/script.txt
+          python - <<'PY'
+          import numpy as np, soundfile as sf, torch, json
+          from kokoro import KPipeline
+          torch.set_num_threads(4)
+          segments=["An elephant that tells time. A dragon that swallows a ball. And not a single electric motor.","Around twelve oh six, the Muslim engineer Al Jazari described an extraordinary clock in his book of mechanical devices. Its secret was hidden inside the elephant.","A bowl floated on water, with a tiny hole in its base. Water slowly filled the bowl. After half an hour, it sank, pulling a string that triggered the mechanism above.","A ball dropped from the tower into a dragon's mouth. The weight made the dragon tilt down. The ball struck a gong, and the elephant's driver moved.","As the dragon descended, it pulled the bowl back up, allowing it to empty and float again. The cycle could repeat. Water, gravity, and clever engineering turned time into a mechanical performance.","His design survives in illustrated manuscripts. Eight centuries ago, a clock could put on a show. Crazy but happened."]
+          p=KPipeline(lang_code='a',device='cpu')
+          chunks=[]; timing=[]; cursor=0
+          for s in segments:
+              a=np.concatenate([np.asarray(audio,dtype=np.float32) for _,_,audio in p(s,voice='am_michael',speed=1.03)])
+              assert a.size>2400
+              timing.append(dict(start=cursor/24000,end=(cursor+len(a))/24000,text=s))
+              chunks.append(a);cursor+=len(a)
+          sf.write('assets/narration.wav',np.concatenate(chunks),24000,subtype='PCM_16')
+          open('assets/script.txt','w').write('\n\n'.join(segments))
+          json.dump(timing,open('assets/segments.json','w'),indent=2)
+          PY
           cp assets/narration.wav original.wav
           cp assets/script.txt script.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: jazari-narration
+          name: jazari-neural-narration
           path: assets/
           retention-days: 1
-          if-no-files-found: error
       - name: Transcript constrained acoustic alignment
         shell: bash
         run: |
           set -euo pipefail
-          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
           pip install -q numpy
           python - <<'PY'
           import torch,torchaudio,numpy as np,wave,json,re
@@ -91,8 +99,9 @@ jobs:
           print(len(out),hyp)
           PY
 
+
       - uses: actions/upload-artifact@v4
         with:
-          name: jazari-alignment
+          name: jazari-neural-alignment
           path: forced_alignment.json
           retention-days: 1
