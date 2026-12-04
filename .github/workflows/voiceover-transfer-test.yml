@@ -1,4 +1,4 @@
-name: Jazari offline neural voice fallback
+name: Baghdad offline neural voice fallback
 on:
   push:
     branches: [master]
@@ -26,7 +26,7 @@ jobs:
           import numpy as np, soundfile as sf, torch, json
           from kokoro import KPipeline
           torch.set_num_threads(4)
-          segments=["An elephant that tells time. A dragon that swallows a ball. And not a single electric motor.","Around twelve oh six, the Muslim engineer Al Jazari described an extraordinary clock in his book of mechanical devices. Its secret was hidden inside the elephant.","A bowl floated on water, with a tiny hole in its base. Water slowly filled the bowl. After half an hour, it sank, pulling a string that triggered the mechanism above.","A ball dropped from the tower into a dragon's mouth. The weight made the dragon tilt down. The ball struck a gong, and the elephant's driver moved.","As the dragon descended, it pulled the bowl back up, allowing it to empty and float again. The cycle could repeat. Water, gravity, and clever engineering turned time into a mechanical performance.","His design survives in illustrated manuscripts. Eight centuries ago, a clock could put on a show. Crazy but happened."]
+          segments=["These birds are made of silver. And they're singing. In a palace in Baghdad, over a thousand years ago.","In nine seventeen, Byzantine ambassadors arrived at the court of the Abbasid caliph Al Muqtadir. His vizier arranged an extraordinary reception.","The visitors passed through halls filled with treasures, carpets and exotic animals. They even saw lions. But the greatest surprise was still ahead.","In a palace courtyard stood a tree in the middle of a pool. Medieval accounts describe eighteen branches, colored leaves, and artificial birds of gold and silver.","The leaves moved. The birds whistled. The historian Al Khatib records that this sight astonished the ambassadors more than everything else they had seen.","We don't know exactly how this particular tree worked. But this was more than decoration. It was diplomacy through spectacle. A medieval court could make metal birds sing. Crazy but happened."]
           p=KPipeline(lang_code='a',device='cpu')
           chunks=[]; timing=[]; cursor=0
           for s in segments:
@@ -42,7 +42,7 @@ jobs:
           cp assets/script.txt script.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: jazari-neural-narration
+          name: baghdad-neural-narration
           path: assets/
           retention-days: 1
       - name: Transcript constrained acoustic alignment
@@ -102,6 +102,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: jazari-neural-alignment
+          name: baghdad-neural-alignment
           path: forced_alignment.json
           retention-days: 1
