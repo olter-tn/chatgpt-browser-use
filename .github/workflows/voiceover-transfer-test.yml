@@ -1,4 +1,4 @@
-name: Transfer licensed Poppins dependency
+name: Transfer Jazari narration and alignment
 on:
   push:
     branches: [master]
@@ -8,15 +8,91 @@ permissions:
 jobs:
   transfer:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - run: |
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download generated narration
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://gemini-voiceover-engine.gasssabomar.workers.dev/job/41b32fdb30e84135a7b22c2eeea5b07f'
           mkdir -p assets
-          curl -fsSL https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-ExtraBold.ttf -o assets/Poppins-ExtraBold.ttf
-          curl -fsSL https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/OFL.txt -o assets/OFL.txt
-          test -s assets/Poppins-ExtraBold.ttf
+          for i in {1..90}; do
+            if curl -fsSL --connect-timeout 15 --max-time 90 "$base/audio.wav" -o assets/narration.tmp; then
+              mv assets/narration.tmp assets/narration.wav; break
+            fi
+            sleep 5
+          done
+          test -s assets/narration.wav
+          curl -fsSL "$base/segments.srt" -o assets/segments.srt
+          curl -fsSL "$base/script.txt" -o assets/script.txt
+          cp assets/narration.wav original.wav
+          cp assets/script.txt script.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: poppins-dependency
+          name: jazari-narration
           path: assets/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Transcript constrained acoustic alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy
+          python - <<'PY'
+          import torch,torchaudio,numpy as np,wave,json,re
+          torch.set_num_threads(4)
+          with wave.open('original.wav','rb') as f:
+              rate=f.getframerate()
+              signal=np.frombuffer(f.readframes(f.getnframes()),dtype='<i2').copy().astype(np.float32)/32768
+          
+          wave16=torchaudio.functional.resample(torch.from_numpy(signal)[None,:],rate,16000)
+          bundle=torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H
+          model=bundle.get_model().eval()
+          labels=bundle.get_labels()
+          lookup={c:i for i,c in enumerate(labels)}
+          with torch.inference_mode():
+              emission,_=model(wave16)
+              emission=emission.log_softmax(-1)[0].cpu()
+          raw=open('script.txt').read().split('\n\n')
+          text=' '.join(raw)
+          words=re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?",text)
+          tokenstr='|'.join(w.upper() for w in words)
+          targets=[lookup[c] for c in tokenstr]
+          # Exact transcript constrained CTC Viterbi dynamic programming (blank interleaving).
+          states=np.zeros(2*len(targets)+1,dtype=np.int64);states[1::2]=targets
+          logp=emission.numpy(); T,S=len(logp),len(states)
+          prev=np.full(S,-1e30);prev[0]=logp[0,0];prev[1]=logp[0,states[1]]
+          back=np.zeros((T,S),np.int8)
+          allowed=np.zeros(S,dtype=bool);allowed[2:]=(states[2:]!=0)&(states[2:]!=states[:-2])
+          for t in range(1,T):
+              one=np.r_[-1e30,prev[:-1]];two=np.r_[-1e30,-1e30,prev[:-2]];two[~allowed]=-1e30
+              choices=np.stack([prev,one,two]);which=choices.argmax(0)
+              back[t]=which;prev=choices[which,np.arange(S)]+logp[t,states]
+          state=S-1 if prev[-1]>=prev[-2] else S-2
+          path=np.zeros(T,np.int32)
+          for t in range(T-1,-1,-1):
+              path[t]=state
+              if t:state=int(state)-int(back[t,state])
+          assert state in (0,1)
+          seconds=wave16.shape[-1]/16000/T
+          out=[];k=0
+          for word in words:
+              inds=np.where((path>=2*k+1)&(path<=2*(k+len(word)-1)+1)&(path%2==1))[0]
+              score=float(np.exp(logp[inds,states[path[inds]]].mean()))
+              out.append(dict(word=word,start=round(float(inds[0]*seconds),4),end=round(float((inds[-1]+1)*seconds),4),confidence=round(score,4)))
+              k+=len(word)+1
+          pred=emission.argmax(-1).tolist()
+          hyp=''.join(labels[x] for i,x in enumerate(pred) if x!=0 and (i==0 or x!=pred[i-1])).replace('|',' ')
+          json.dump(dict(words=out,asr=hyp,expected=text,model='WAV2VEC2_ASR_BASE_960H',frameSeconds=seconds),open('forced_alignment.json','w'),indent=2)
+          print(len(out),hyp)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jazari-alignment
+          path: forced_alignment.json
           retention-days: 1
