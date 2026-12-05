@@ -1,4 +1,4 @@
-name: SocialFraud pilot HD source preflight
+name: SocialFraud pilot HD acquisition and context
 on:
   push:
     branches: [master]
@@ -6,15 +6,73 @@ on:
 permissions:
   contents: read
 jobs:
-  source-preflight:
+  source:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
-      - name: Install retrieval tools
-        run: |
-          python -m pip install -U 'yt-dlp[default]'
-      - name: Verify available native source formats
+      - name: Start WARP
         run: |
           set -euo pipefail
+          docker run -d --name warp -p 127.0.0.1:1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..30}; do
+            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Install download and media tools
+        run: |
+          python -m pip install --pre -U 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - name: Probe exact source and download native HD only
+        run: |
+          set -euo pipefail
+          mkdir -p source qa
           python -m yt_dlp --version
-          python -m yt_dlp --no-playlist -F 'https://www.youtube.com/watch?v=Y4CbJl5jVWY'
+          deno --version
+          args=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist)
+          url='https://www.youtube.com/watch?v=Y4CbJl5jVWY'
+          python -m yt_dlp "${args[@]}" -F "$url" | tee qa/formats.txt
+          python -m yt_dlp "${args[@]}" --no-progress --print before_dl:'%(id)s %(title)s %(duration)s %(format_id)s %(width)s %(height)s' -f 'bv[height>=1080][width>=1920]+ba/b[height>=1080][width>=1920]' --merge-output-format mkv --remux-video mp4 --no-simulate -o 'source/episode.%(ext)s' "$url"
+          test -s source/episode.mp4
+          ffprobe -v error -show_streams -show_format -of json source/episode.mp4 > qa/probe.json
+          python - <<'PY'
+          import json
+          p=json.load(open('qa/probe.json'))
+          v=next(s for s in p['streams'] if s['codec_type']=='video')
+          assert v['width']>=1920 and v['height']>=1080
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          print(v['width'],v['height'],p['format']['duration'])
+          PY
+          sha256sum source/episode.mp4 > qa/source.sha256
+          ffmpeg -v error -y -i source/episode.mp4 -t 540 -map 0:a:0 -ac 1 -ar 16000 -c:a pcm_s16le qa/window.wav
+      - name: Transcribe first full context window
+        run: |
+          python -m pip install faster-whisper
+          python - <<'PY'
+          import json
+          from faster_whisper import WhisperModel
+          m=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segs,_=m.transcribe('qa/window.wav',language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True)
+          out=[]
+          for s in segs:
+              out.append(dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+              print(s.start,s.end,s.text,flush=True)
+          json.dump(out,open('qa/transcript.json','w'),ensure_ascii=False,indent=2)
+          PY
+          rm qa/window.wav
+      - name: Transfer context and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-context
+          path: qa/
+          retention-days: 1
+      - name: Transfer immutable source
+        uses: actions/upload-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-HD-source
+          path: source/episode.mp4
+          compression-level: 0
+          retention-days: 1
