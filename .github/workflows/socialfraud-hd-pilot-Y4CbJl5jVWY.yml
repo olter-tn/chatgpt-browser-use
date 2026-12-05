@@ -1,0 +1,20 @@
+name: SocialFraud pilot HD source preflight
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/socialfraud-hd-pilot-Y4CbJl5jVWY.yml']
+permissions:
+  contents: read
+jobs:
+  source-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install retrieval tools
+        run: |
+          python -m pip install -U 'yt-dlp[default]'
+      - name: Verify available native source formats
+        run: |
+          set -euo pipefail
+          python -m yt_dlp --version
+          python -m yt_dlp --no-playlist -F 'https://www.youtube.com/watch?v=Y4CbJl5jVWY'
