@@ -1,4 +1,4 @@
-name: Business reel licensed footage
+name: Temporary YouTube exact download
 on:
   push:
     branches: [master]
@@ -9,39 +9,39 @@ permissions:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Download directly licensed Pexels footage
+      - name: Start Cloudflare WARP proxy
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p stock
-          fetch_one() {
-            ID="$1"; FPS="$2"; NAME="$3"
-            for res in hd_1280_720 hd_1920_1080 sd_640_360; do
-              for rate in "$FPS" 25 30 50 24; do
-                URL="https://videos.pexels.com/video-files/${ID}/${ID}-${res}_${rate}fps.mp4"
-                echo "Checking $URL"
-                if curl -fLsS --retry 1 --max-time 40 "$URL" -o "stock/${NAME}.mp4" && test "$(wc -c < "stock/${NAME}.mp4")" -gt 100000; then
-                  echo "Fetched ${NAME}: $(wc -c < "stock/${NAME}.mp4") bytes"
-                  return 0
-                fi
-              done
-            done
-            rm -f "stock/${NAME}.mp4"
-            echo "Could not fetch ${NAME}" >&2
-            return 1
-          }
-          fetch_one 3255329 50 busy_laptop || true
-          fetch_one 8939541 25 team_laptop || true
-          fetch_one 7688066 30 team_office || true
-          fetch_one 7792221 25 focused_work || true
-          test "$(find stock -type f -name '*.mp4' | wc -l)" -ge 1
-          ls -lh stock
-      - name: Upload licensed stock video assets
+          set -euxo pipefail
+          docker network create warp-net || true
+          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..20}; do
+            RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
+            echo "$RESULT"
+            echo "$RESULT" | grep -qE 'warp=(on|plus)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Install yt-dlp and Deno
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Download exact requested video
+        shell: bash
+        run: |
+          set -euxo pipefail
+          deno --version
+          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -f '18' -o 'Y4CbJl5jVWY.%(ext)s' 'https://www.youtube.com/watch?v=Y4CbJl5jVWY'
+          ls -lh Y4CbJl5jVWY.*
+      - name: Upload exact video artifact
         uses: actions/upload-artifact@v4
         with:
-          name: reel01-pexels-stock
-          path: stock/*.mp4
+          name: Y4CbJl5jVWY-video
+          path: Y4CbJl5jVWY.*
           if-no-files-found: error
           retention-days: 1
