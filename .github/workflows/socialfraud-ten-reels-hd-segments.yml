@@ -1,0 +1,68 @@
+name: SocialFraud HD editorial source segments
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/socialfraud-ten-reels-hd-segments.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: socialfraud-Y4CbJl5jVWY-HD
+          run-id: 47592847949
+          github-token: ${{ github.token }}
+          path: master
+      - name: Split master into exact-timeline source groups
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          mkdir -p segments
+          src=$(find master -name '*.mp4' | head -1)
+          ffmpeg -v error -i "$src" -map 0:v -map 0:a -c copy -f segment -segment_time 480 -reset_timestamps 0 -segment_list segments/index.csv -segment_list_type csv segments/part-%02d.mp4
+          cat segments/index.csv
+          ls -lh segments
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-hd-segment-0
+          path: |
+            segments/part-00.mp4
+            segments/part-01.mp4
+            segments/part-02.mp4
+            segments/index.csv
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-hd-segment-1
+          path: |
+            segments/part-03.mp4
+            segments/part-04.mp4
+            segments/part-05.mp4
+            segments/index.csv
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-hd-segment-2
+          path: |
+            segments/part-06.mp4
+            segments/part-07.mp4
+            segments/part-08.mp4
+            segments/index.csv
+          retention-days: 2
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-hd-segment-3
+          path: |
+            segments/part-09.mp4
+            segments/part-10.mp4
+            segments/part-11.mp4
+            segments/part-12.mp4
+            segments/index.csv
+          retention-days: 2
+          compression-level: 0
