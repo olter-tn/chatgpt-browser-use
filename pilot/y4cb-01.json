@@ -1,0 +1,142 @@
+{
+  "source_video_id": "Y4CbJl5jVWY",
+  "source_sha256": "a23a9247d0da11abfccf8ae613727f7861e9619b2262b4c04fcad8549f26e4e6",
+  "clip_id": 1,
+  "chunk": 1,
+  "local_in_sec": 208.86,
+  "local_out_sec": 266.68,
+  "source_in_sec": 658.86,
+  "source_out_sec": 716.68,
+  "slug": "amazon_fbm_fba",
+  "title_ar": "كيفاش تبدأ تبيع على أمازون من غير ما تغامر بالستوك؟",
+  "context_review": "Read complete windows 00–03; specifically window 01 148.86–326.68. Preceding discussion concerns selling on marketplaces and introduces FBM/FBA. The excerpt begins with the request to define both methods, explains seller-held vs Amazon-held inventory, concludes with the speaker's advice to validate demand with FBM before stocking FBA. Following discussion introduces a separate caveat that listing a product does not guarantee sales; no guarantee is asserted in this excerpt. Numbers (15%, 30 days) are speaker examples and need acoustic verification, not independent current Amazon fee/payment facts. Unresolved ASR words retained; this is an unpublished review draft, not READY. No full audio listening or final visual approval yet.",
+  "takeaway": "Start with seller fulfillment to validate demand before investing in inventory sent to Amazon fulfillment centers.",
+  "corrections": [
+    {
+      "segment_index": 87,
+      "word_index": 2,
+      "original": " اف",
+      "corrected": " F"
+    },
+    {
+      "segment_index": 87,
+      "word_index": 3,
+      "original": " بي",
+      "corrected": " B"
+    },
+    {
+      "segment_index": 87,
+      "word_index": 4,
+      "original": " ايام",
+      "corrected": " M"
+    },
+    {
+      "segment_index": 88,
+      "word_index": 1,
+      "original": " اف",
+      "corrected": " F"
+    },
+    {
+      "segment_index": 88,
+      "word_index": 2,
+      "original": " بي",
+      "corrected": " B"
+    },
+    {
+      "segment_index": 88,
+      "word_index": 3,
+      "original": " ايام",
+      "corrected": " M"
+    },
+    {
+      "segment_index": 88,
+      "word_index": 5,
+      "original": " فالفلت",
+      "corrected": " Fulfilled"
+    },
+    {
+      "segment_index": 88,
+      "word_index": 6,
+      "original": " باي",
+      "corrected": " by"
+    },
+    {
+      "segment_index": 88,
+      "word_index": 7,
+      "original": " مرشن.",
+      "corrected": " Merchant."
+    },
+    {
+      "segment_index": 95,
+      "word_index": 1,
+      "original": " فالفلت",
+      "corrected": " Fulfilled"
+    },
+    {
+      "segment_index": 95,
+      "word_index": 2,
+      "original": " باي",
+      "corrected": " by"
+    },
+    {
+      "segment_index": 95,
+      "word_index": 3,
+      "original": " مرشن",
+      "corrected": " Merchant"
+    },
+    {
+      "segment_index": 99,
+      "word_index": 1,
+      "original": " برينتون",
+      "corrected": " Print on"
+    },
+    {
+      "segment_index": 99,
+      "word_index": 2,
+      "original": " ديماند",
+      "corrected": " Demand"
+    },
+    {
+      "segment_index": 100,
+      "word_index": 1,
+      "original": " ميدون",
+      "corrected": " Made on"
+    },
+    {
+      "segment_index": 100,
+      "word_index": 2,
+      "original": " ديمان",
+      "corrected": " Demand"
+    },
+    {
+      "segment_index": 114,
+      "word_index": 1,
+      "original": " ساكك",
+      "corrected": " ستوكك"
+    },
+    {
+      "segment_index": 116,
+      "word_index": 2,
+      "original": " ستاك",
+      "corrected": " stock"
+    },
+    {
+      "segment_index": 117,
+      "word_index": 2,
+      "original": " ستاك",
+      "corrected": " stock"
+    },
+    {
+      "segment_index": 117,
+      "word_index": 4,
+      "original": " ستاك",
+      "corrected": " stock"
+    },
+    {
+      "segment_index": 123,
+      "word_index": 6,
+      "original": " ستاك",
+      "corrected": " stock"
+    }
+  ]
+}
