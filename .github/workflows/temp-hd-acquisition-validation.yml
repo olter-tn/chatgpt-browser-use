@@ -1,0 +1,40 @@
+name: Native HD acquisition validation (metadata only)
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/temp-hd-acquisition-validation.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start configured network
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create warp-net || true
+          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..20}; do
+            RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
+            if grep -qE '^warp=(on|plus)$' <<< "$RESULT"; then echo 'WARP ready'; exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Inspect HD format selection without downloading media
+        shell: bash
+        run: |
+          set -euo pipefail
+          deno --version
+          python3 -m yt_dlp --version
+          opts=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist)
+          python3 -m yt_dlp "${opts[@]}" --simulate --no-progress -f 'bv[width>=1920][height>=1080]+ba/b[width>=1920][height>=1080]' --print 'id=%(id)s format=%(format_id)s dimensions=%(width)sx%(height)s duration=%(duration)s video=%(vcodec)s audio=%(acodec)s' 'https://www.youtube.com/watch?v=Y4CbJl5jVWY'
