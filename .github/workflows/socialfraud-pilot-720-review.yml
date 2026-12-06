@@ -21,16 +21,16 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y ffmpeg
           mkdir -p review
-          ffmpeg -v error -y -i master/window.mp4 -vn -ar 16000 -ac 1 review/window.wav
+          ffmpeg -v error -y -ss 53 -i master/window.mp4 -t 67 -vn -ar 16000 -ac 1 review/window.wav
       - name: Word timestamps
         run: |
           python -m pip install faster-whisper
           python - <<'PY'
           import json, wave, numpy as np
           from faster_whisper import WhisperModel
-          model=WhisperModel("small",device="cpu",compute_type="int8",cpu_threads=4)
+          model=WhisperModel("turbo",device="cpu",compute_type="int8",cpu_threads=4)
           with wave.open("review/window.wav","rb") as wav: audio=np.frombuffer(wav.readframes(wav.getnframes()),dtype=np.int16).astype(np.float32)/32768.0
-          segments,info=model.transcribe(audio,word_timestamps=True,beam_size=3,vad_filter=True,language="ar")
+          segments,info=model.transcribe(audio,word_timestamps=True,beam_size=5,vad_filter=True,language="ar")
           result=[]
           for s in segments:
               result.append(dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
@@ -39,6 +39,6 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Y4CbJl5jVWY-pilot-transcript
+          name: Y4CbJl5jVWY-pilot-transcript-refined
           path: review/transcript.json
           retention-days: 1
