@@ -13,35 +13,24 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: socialfraud-Y4CbJl5jVWY-HD
-          run-id: 47592847949
+          name: Y4CbJl5jVWY-720-review-window
+          run-id: 47617426678
           github-token: ${{ github.token }}
           path: master
-      - name: Prepare review window
+      - name: Prepare audio
         run: |
-          set -euxo pipefail
           sudo apt-get update -qq && sudo apt-get install -y ffmpeg
-          find master -type f
-          src=$(find master -name '*.mp4' | head -1)
-          mkdir review
-          ffprobe -v error -show_format -show_streams -of json "$src" > review/master_probe.json
-          ffmpeg -v error -y -i "$src" -t 240 -vf 'scale=-2:720' -c:v libx264 -preset ultrafast -crf 23 -c:a aac -b:a 128k -movflags +faststart review/window.mp4
-          ffmpeg -v error -y -i review/window.mp4 -vn -ar 16000 -ac 1 review/window.wav
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Y4CbJl5jVWY-720-review-window
-          path: |
-            review/window.mp4
-            review/master_probe.json
-          retention-days: 1
+          mkdir -p review
+          ffmpeg -v error -y -i master/window.mp4 -vn -ar 16000 -ac 1 review/window.wav
       - name: Word timestamps
         run: |
           python -m pip install faster-whisper
           python - <<'PY'
-          import json
+          import json, wave, numpy as np
           from faster_whisper import WhisperModel
           model=WhisperModel("small",device="cpu",compute_type="int8",cpu_threads=4)
-          segments,info=model.transcribe("review/window.wav",word_timestamps=True,beam_size=3,vad_filter=True)
+          with wave.open("review/window.wav","rb") as wav: audio=np.frombuffer(wav.readframes(wav.getnframes()),dtype=np.int16).astype(np.float32)/32768.0
+          segments,info=model.transcribe(audio,word_timestamps=True,beam_size=3,vad_filter=True,language="ar")
           result=[]
           for s in segments:
               result.append(dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
