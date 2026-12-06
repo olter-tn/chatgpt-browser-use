@@ -1,0 +1,125 @@
+name: SocialFraud HD pilot context transcription
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-hd-pilot-context-y4cb.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      chunks: ${{ steps.split.outputs.chunks }}
+    steps:
+      - name: Require successful exact HD acquisition run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in {1..80}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47592847949" --jq '.status + " " + (.conclusion // "")')
+            echo "$result"
+            if [[ "$result" == "completed success" ]]; then exit 0; fi
+            if [[ "$result" == completed* ]]; then echo 'HOLD_SOURCE: acquisition did not pass'; exit 1; fi
+            sleep 20
+          done
+          echo 'HOLD_SOURCE: acquisition not complete within bounded poll'
+          exit 1
+      - name: Download exact verified master
+        uses: actions/download-artifact@v4
+        with:
+          name: socialfraud-Y4CbJl5jVWY-HD
+          path: master
+          github-token: ${{ github.token }}
+          run-id: 47592847949
+      - name: Verify downloaded source hash and make overlapping PCM windows
+        id: split
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          cd master
+          sha256sum -c qa/master.sha256
+          python3 - <<'PY'
+          import json, pathlib, subprocess as sp, os
+          p=pathlib.Path('source/Y4CbJl5jVWY_HD.mp4')
+          q=json.loads(sp.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(p)]))
+          v=next(s for s in q['streams'] if s['codec_type']=='video')
+          assert v['width']>=1920 and v['height']>=1080
+          assert any(s['codec_type']=='audio' for s in q['streams'])
+          d=float(q['format']['duration'])
+          assert abs(d-5785)<=5.785
+          out=pathlib.Path('../windows'); out.mkdir()
+          rows=[]; i=0
+          while True:
+              base=max(0,i*480-30); duration=min(540,d-base)
+              if duration<=0: break
+              cid=f'{i:02d}'; path=out/f'{cid}.wav'
+              sp.run(['ffmpeg','-v','error','-y','-ss',str(base),'-i',str(p),'-t',str(duration),'-map','0:a:0','-ac','1','-ar','16000','-c:a','pcm_s16le',str(path)],check=True)
+              actual=float(json.loads(sp.check_output(['ffprobe','-v','error','-show_format','-of','json',str(path)]))['format']['duration'])
+              assert abs(actual-duration)<.1
+              rows.append(dict(chunk=cid,base_sec=base,duration_sec=actual,path=f'{cid}.wav'))
+              if base+duration>=d-.001: break
+              i+=1
+          (out/'map.json').write_text(json.dumps(rows,indent=2))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('chunks='+json.dumps([r['chunk'] for r in rows])+'\n')
+          print('Verified source:',v['width'],v['height'],d,'windows:',len(rows))
+          PY
+      - name: Transfer audio windows and time map
+        uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-y4cb-context-windows
+          path: windows/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  transcribe:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        chunk: ${{ fromJSON(needs.windows.outputs.chunks) }}
+    env:
+      CHUNK: ${{ matrix.chunk }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: socialfraud-y4cb-context-windows
+          path: windows
+      - name: Install ASR
+        run: python3 -m pip install --user faster-whisper
+      - name: Transcribe original audio with word timestamps
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 - <<'PY'
+          import json, os
+          from faster_whisper import WhisperModel
+          c=os.environ['CHUNK']
+          rows=json.load(open('windows/map.json'))
+          row=next(r for r in rows if r['chunk']==c)
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,info=model.transcribe('windows/'+c+'.wav',language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='بودكاست تونسي بالدارجة، فيه كلمات بالفرنسية والإنجليزية. e-commerce, produit, commandes, ads, creative, marketing, stock, CPA, break-even, livraison, confirmation.')
+          out=[]
+          for s in segments:
+              out.append(dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+          assert out,'Empty transcript requires review'
+          with open('out/transcript.json','w',encoding='utf8') as f: json.dump(out,f,ensure_ascii=False,indent=2)
+          with open('out/window.json','w',encoding='utf8') as f: json.dump(row,f,indent=2)
+          print('Window',c,'segments',len(out),'base',row['base_sec'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-y4cb-transcript-${{ matrix.chunk }}
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
