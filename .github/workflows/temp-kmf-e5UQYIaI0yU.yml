@@ -1,0 +1,200 @@
+name: KolMehouFlous source and transcript e5UQYIaI0yU
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-kmf-e5UQYIaI0yU.yml']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install --pre -U 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Start WARP
+        run: |
+          docker run -d --name warp -p 127.0.0.1:1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..30}; do
+            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Retrieve exact episode
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4; do
+            python -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist --no-progress -f 18 -o source.mp4 'https://www.youtube.com/watch?v=e5UQYIaI0yU' && break
+            sleep 2
+          done
+          test -s source.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 source.mp4 > duration.txt
+          ffprobe -v error -show_entries stream=codec_name,width,height -show_entries format=duration -of json source.mp4
+      - name: Export overlapping context segments
+        run: |
+          mkdir -p windows
+          for i in $(seq 0 17); do
+            printf -v num '%02d' "$i"
+            start=$((i*480-30))
+            if [ "$start" -lt 0 ]; then start=0; fi
+            if ! awk -v s="$start" '$1>s{ok=1} END{exit !ok}' duration.txt; then continue; fi
+            ffmpeg -hide_banner -loglevel error -y -ss "$start" -i source.mp4 -t 540 -c:v libx264 -threads 4 -preset ultrafast -crf 24 -c:a aac -b:a 96k "windows/$num.mp4"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-00
+          path: windows/00.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-01
+          path: windows/01.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-02
+          path: windows/02.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-03
+          path: windows/03.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-04
+          path: windows/04.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-05
+          path: windows/05.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-06
+          path: windows/06.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-07
+          path: windows/07.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-08
+          path: windows/08.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-09
+          path: windows/09.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-10
+          path: windows/10.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-11
+          path: windows/11.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-12
+          path: windows/12.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-13
+          path: windows/13.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-14
+          path: windows/14.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-15
+          path: windows/15.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-16
+          path: windows/16.mp4
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-window-17
+          path: windows/17.mp4
+          compression-level: 0
+          retention-days: 2
+  transcript:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        chunk: ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kmf-e5-window-${{ matrix.chunk }}
+          path: window
+        continue-on-error: true
+      - run: python -m pip install faster-whisper
+        if: ${{ hashFiles('window/*.mp4') != '' }}
+      - name: Word-timed transcription
+        if: ${{ hashFiles('window/*.mp4') != '' }}
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: |
+          python - <<'PY'
+          import av,numpy as np,json,os
+          from faster_whisper import WhisperModel
+          r=av.AudioResampler(format='s16',layout='mono',rate=16000)
+          parts=[]
+          with av.open('window/'+os.environ['CHUNK']+'.mp4') as c:
+              for frame in c.decode(audio=0):
+                  for f in r.resample(frame):parts.append(f.to_ndarray().flatten())
+          a=np.concatenate(parts).astype('float32')/32768.
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segs,_=model.transcribe(a,language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='بودكاست تونسي بالدارجة على التجارة الإلكترونية. e-commerce, produit, commandes, ads, creative, marketing, stock, CPA, break-even, livraison, confirmation.')
+          out=[]
+          for s in segs:
+              out.append(dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+              print(s.start,s.end,s.text,flush=True)
+          with open('transcript.json','w',encoding='utf8') as f:json.dump(out,f,ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmf-e5-transcript-${{ matrix.chunk }}
+          if-no-files-found: ignore
+          path: transcript.json
+          retention-days: 2
