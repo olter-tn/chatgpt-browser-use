@@ -1,0 +1,116 @@
+import json,os,sys,subprocess as sp,math,re,unicodedata
+from pathlib import Path
+import cv2,numpy as np
+from PIL import Image,ImageDraw,ImageFont
+from scipy.signal import correlate
+cv2.setNumThreads(1)
+items=[[1,3,463.24,496.06,"vendre_competence_existante"],[2,4,18.64,117.36,"clients_par_sous_traitance"],[3,4,344.68,383.96,"apprendre_en_etant_paye"],[4,5,378.82,428.86,"specialisation_montage"],[5,3,179.12,222.56,"salaire_freelance"],[6,1,321.37,378.33,"priorite_impact"],[7,2,238.05,285.89,"limiter_les_changements"],[8,6,230.15,267.17,"decision_risque"],[9,9,263.2,297.88,"contenu_preuve_sociale"],[10,10,73.38,146.36,"former_concurrents"]]
+n=int(os.environ['CHUNK'])
+src=Path('window')/f'{n:02d}.mp4'
+data=json.load(open('transcript/transcript.json'))
+out=Path('out');out.mkdir(exist_ok=True)
+fontpath='/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+font=ImageFont.truetype(fontpath,78)
+face=cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_frontalface_default.xml')
+profile=cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_profileface.xml')
+normal={'الكرياتيف':'creative','كرياتيف':'creative','البرودوي':'produit','البردوي':'produit','البرودوية':'produit','البردوية':'produit','البروديو':'produit','البرديو':'produit','البراند':'brand','براند':'brand','الستوك':'stock','ستوك':'stock','الأدز':'ads','الادز':'ads','الفانل':'funnel','الفونال':'funnel','الفونيل':'funnel','الروتور':'retour','روتور':'retour','الليفريزون':'livraison','لفريزون':'livraison','السكيل':'skill','النيش':'niche','نيش':'niche','التست':'test','تست':'test','الكنفرماتيون':'confirmation','الكونفيرمسيون':'confirmation','الكوماند':'commande','الكوماندا':'commandes','الكميونيوتي':'community','الأوردرز':'orders','الأبسل':'upsell','الأبسيل':'upsell','الكورسل':'cross-sell','الكروسيل':'cross-sell'}
+normal.update({'سكيل':'skill','سكيلز':'skills','السكيل':'skill','فريلانسر':'freelancer','فريلانسرز':'freelancers','الفريلانسرز':'freelancers','الفريلانس':'freelance','كليونات':'clients','كليونيت':'clients','الكليونهات':'clients','كليون':'client','بورتفوليو':'portfolio','نتورك':'network','النتورك':'network','سبيسياليست':'spécialiste','كرياتيفز':'creatives','الكرياتيفز':'creatives','كونتنت':'content','ديسيزيون':'décision','السترس':'stress','سيرفيس':'service','السيرفيس':'service','المرشي':'marché','المارشي':'marché','ماركتينغ':'marketing','الماركتينغ':'marketing'})
+def norm(t):
+ t=unicodedata.normalize('NFC',t.strip());t=re.sub(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069\[\]{}<>\\]','',t)
+ m=re.fullmatch(r'([^،.?!؟:;]+)([،.?!؟:;]*)',t)
+ return normal.get(m.group(1),m.group(1))+m.group(2) if m else t
+def ltr(t):return bool(re.search(r'[A-Za-zÀ-ÿ0-9]',t)) and not re.search(r'[\u0600-\u06ff]',t)
+def order(g):
+ runs=[]
+ for i,w in enumerate(g):
+  b=ltr(w['text'])
+  if b and runs and runs[-1][0]:runs[-1][1].append(i)
+  else:runs.append([b,[i]])
+ return [i for _,r in reversed(runs) for i in r]
+def ts(t):
+ t=round(max(0,t)*100);return f'{t//360000}:{t//6000%60:02d}:{t//100%60:02d}.{t%100:02d}'
+def aud(p,a,d):
+ return np.frombuffer(sp.check_output(['ffmpeg','-v','error','-ss',str(a),'-i',str(p),'-t',str(d),'-vn','-ac','1','-ar','8000','-f','s16le','-']),dtype=np.int16).astype(float)
+for i,ch,a,b,slug in items:
+ if ch!=n:continue
+ d=b-a;words=[]
+ for s in data:
+  for w in s.get('words',[]):
+   if w['end']<=a or w['start']>=b:continue
+   t=norm(w['word'])
+   if not t or t in ['♪','موسيقى','اشتركوا']:continue
+   x=max(a,w['start'])-a;y=min(b,w['end'])-a
+   if y-x>.01:words.append(dict(text=t,start=x,end=y,prob=w.get('probability',0)))
+ groups=[];g=[]
+ for w in words:
+  if g and (len(g)>=4 or w['start']-g[-1]['end']>.5 or w['end']-g[0]['start']>2.2 or sum(font.getlength(z['text'])+20 for z in g+[w])>900 or g[-1]['text'].endswith(('؟','!','.'))):groups.append(g);g=[]
+  g.append(w)
+ if g:groups.append(g)
+ ass=out/f'{i}.ass'
+ head='[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,DejaVu Sans,78,&H00FFFFFF,&H0000FFFF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,5,1,5,30,30,30,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+ events=[];bounds=[]
+ for gi,g in enumerate(groups):
+  x=g[0]['start'];y=min(d,g[-1]['end']+.10,groups[gi+1][0]['start'] if gi+1<len(groups) else d)
+  if y<=x:continue
+  sizes=[font.getlength(w['text']) for w in g];fs=78;width=sum(sizes)+18*(len(g)-1)
+  if width>900:
+   fs=max(40,int(78*900/width));f=ImageFont.truetype(fontpath,fs);sizes=[f.getlength(w['text']) for w in g];width=sum(sizes)+18*(len(g)-1)
+  cursor=(1080-width)/2;positions={}
+  for k in order(g):positions[k]=cursor+sizes[k]/2;cursor+=sizes[k]+18
+  for k,w in enumerate(g):
+   wa=max(x,w['start']);wb=min(y,w['end'])
+   for p,q,col in [(x,wa,'FFFFFF'),(wa,wb,'00FFFF'),(wb,y,'FFFFFF')]:
+    if q-p>.011:
+     tag=r'{\an5\pos('+str(round(positions[k]))+','+str(1450 if i==6 else 960)+')'+r'\fs'+str(fs)+r'\1c&H'+col+r'&}'
+     events.append(f"Dialogue: 0,{ts(p)},{ts(q)},Caption,,0,0,0,,{tag}{w['text']}")
+  bounds.append(width)
+ ass.write_text(head+'\n'.join(events),encoding='utf-8')
+ cap=cv2.VideoCapture(str(src));fps=cap.get(cv2.CAP_PROP_FPS) or 30;w=int(cap.get(3));h=int(cap.get(4));cw=int(h*9/16)//2*2;cap.set(cv2.CAP_PROP_POS_MSEC,a*1000)
+ step=max(1,round(fps*.5));j=0;prev=None;shots=[];cur=[]
+ while j/fps<d:
+  ok=cap.grab()
+  if not ok:break
+  if j%step==0:
+   ok,frame=cap.retrieve()
+   if not ok:break
+   t=j/fps;sm=cv2.resize(frame,(48,27)).astype(float)
+   if prev is not None and np.mean(np.abs(sm-prev))>28 and cur:shots.append(cur);cur=[]
+   prev=sm
+   gray=cv2.equalizeHist(cv2.cvtColor(cv2.resize(frame,(320,180)),cv2.COLOR_BGR2GRAY))
+   faces=list(face.detectMultiScale(gray,1.12,3,minSize=(15,15)))
+   if not faces:faces=list(profile.detectMultiScale(gray,1.12,3,minSize=(15,15)))
+   if not faces:faces=[(320-x-p,y,p,q) for x,y,p,q in profile.detectMultiScale(cv2.flip(gray,1),1.12,3,minSize=(15,15))]
+   faces=[((x+p/2)*w/320,p*w/320,q*h/180) for x,y,p,q in faces if y<110]
+   faces.sort(key=lambda f:f[1]*f[2],reverse=True);cur.append((t,faces))
+  j+=1
+ if cur:shots.append(cur)
+ cap.release();plan=[]
+ for k,s in enumerate(shots):
+  x=0 if k==0 else s[0][0];y=shots[k+1][0][0] if k+1<len(shots) else d
+  good=[f[0] for t,f in s if f];wide=not good or sum(len(f)>=2 and abs(f[0][0]-f[1][0])>cw*.8 for t,f in s)>max(1,len(s)*.25)
+  center=float(np.median([f[0] for f in good])) if good else w/2
+  if good and np.median([f[1] for f in good])<h*.10:wide=True
+  crop=int(max(0,min(w-cw,center-cw/2)))//2*2;plan.append((x,y,crop,bool(wide),len(good),len(s)))
+ if not plan:plan=[(0,d,(w-cw)//4*2,True,0,0)]
+ expr=str(plan[-1][2])
+ for x,y,crop,wide,*_ in reversed(plan[:-1]):expr=f'if(lt(t,{y:.3f}),{crop},{expr})'
+ wide='+'.join(f'between(t,{x:.3f},{y:.3f})' for x,y,crop,iswide,*_ in plan if iswide) or '0'
+ if i==6:
+  filt=f"[0:v]fps=25,split=2[base][fg];[base]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=12:2,scale=1080:1920[bg];[fg]scale=1080:608:flags=bicubic[front];[bg][front]overlay=0:510,ass='{ass}'[v]"
+ else:
+  filt=f"[0:v]fps=25,split=2[l][r];[l]crop=320:264:0:60,scale=360:296:flags=bicubic,pad=360:344:0:0:color=0x141414[top];[r]crop=320:264:320:60,scale=360:296:flags=bicubic[bottom];[top][bottom]vstack=inputs=2,scale=1080:1920:flags=bicubic,ass='{ass}'[v]"
+ path=out/f'{i:02d}_{slug}.mp4'
+ sp.run(['ffmpeg','-v','error','-y','-threads','1','-ss',str(a),'-i',str(src),'-t',str(d),'-filter_complex_threads','1','-filter_complex',filt,'-map','[v]','-map','0:a:0','-c:v','libx264','-preset','ultrafast','-crf','24','-threads','2','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(path)],check=True)
+ p=json.loads(sp.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(path)]));v=next(s for s in p['streams'] if s['codec_type']=='video')
+ dec=sp.run(['ffmpeg','-v','error','-threads','2','-i',str(path),'-f','null','-'],stdout=sp.DEVNULL,stderr=sp.PIPE)
+ aa=aud(src,a,d);bb=aud(path,0,d);m=min(len(aa),len(bb));q=min(m,80000);c=correlate(aa[:q],bb[:q],mode='full',method='fft');lag=int(np.argmax(c[q-1-1200:q-1+1201])-1200);u=aa[max(lag,0):m+min(lag,0)];z=bb[max(-lag,0):m-max(lag,0)];corr=float(np.corrcoef(u,z)[0,1])
+ times=sorted(set(min(d-.1,max(.1,t)) for t in [d*.06,d*.25,d*.5,d*.75,d*.94]+[(x+y)/2 for x,y,*_ in plan]))
+ if len(times)>12:times=[times[int(k*(len(times)-1)/11)] for k in range(12)]
+ cap=cv2.VideoCapture(str(path));th=Image.new('RGB',(180*min(6,len(times)),342*math.ceil(len(times)/6)),(20,20,20));dr=ImageDraw.Draw(th)
+ for k,t in enumerate(times):
+  cap.set(cv2.CAP_PROP_POS_MSEC,t*1000);ok,f=cap.read()
+  if ok:th.paste(Image.fromarray(cv2.cvtColor(cv2.resize(f,(180,320)),cv2.COLOR_BGR2RGB)),(k%6*180,k//6*342+22));dr.text((k%6*180+3,k//6*342+3),f'{t:.1f}s',fill='white')
+ cap.release();th.save(out/f'{i:02d}_frames.jpg',quality=85)
+ r=dict(id=i,chunk=f'{ch:02d}',start=a,end=b,base=max(0,ch*480-30),slug=slug,filename=path.name,duration=float(p['format']['duration']),width=v['width'],height=v['height'],source_resolution=f'{w}x{h}',decode_ok=dec.returncode==0 and not dec.stderr,correlation=corr,audio_lag_ms=lag/8,word_count=len(words),low_conf=sum(w['prob']<.55 for w in words),groups=len(groups),caption_bounds=max(bounds),wide_seconds=sum(y-x for x,y,crop,iswide,*_ in plan if iswide),shots=plan,bytes=path.stat().st_size,word_text=' '.join(w['text'] for w in words))
+ (out/f'{i:02d}.json').write_text(json.dumps(r,ensure_ascii=False,indent=2))
+ print('RENDERED',i,r['duration'],corr,flush=True)
