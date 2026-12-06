@@ -20,11 +20,12 @@ jobs:
       - name: Prepare review window
         run: |
           set -euxo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
           find master -type f
           src=$(find master -name '*.mp4' | head -1)
           mkdir review
           ffprobe -v error -show_format -show_streams -of json "$src" > review/master_probe.json
-          ffmpeg -v error -y -i "$src" -t 480 -vf 'scale=-2:720' -c:v libx264 -preset ultrafast -crf 23 -c:a aac -b:a 128k -movflags +faststart review/window.mp4
+          ffmpeg -v error -y -i "$src" -t 240 -vf 'scale=-2:720' -c:v libx264 -preset ultrafast -crf 23 -c:a aac -b:a 128k -movflags +faststart review/window.mp4
           ffmpeg -v error -y -i review/window.mp4 -vn -ar 16000 -ac 1 review/window.wav
       - uses: actions/upload-artifact@v4
         with:
