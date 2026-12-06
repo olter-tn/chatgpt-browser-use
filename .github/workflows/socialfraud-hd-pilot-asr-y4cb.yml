@@ -1,0 +1,62 @@
+name: SocialFraud verified-window ASR compatibility repair
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-hd-pilot-asr-y4cb.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        chunk: ['00','01','02','03','04','05','06','07','08','09','10','11']
+    env:
+      CHUNK: ${{ matrix.chunk }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: socialfraud-y4cb-context-windows
+          path: windows
+          github-token: ${{ github.token }}
+          run-id: 47593625065
+      - name: Install ASR dependencies
+        run: python3 -m pip install --user faster-whisper
+      - name: Transcribe verified PCM through numpy input
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 - <<'PY'
+          import json,os,wave,numpy as np
+          from faster_whisper import WhisperModel
+          c=os.environ['CHUNK']
+          rows=json.load(open('windows/map.json')); row=next(r for r in rows if r['chunk']==c)
+          # Explicit PCM path avoids incompatible av.open(metadata_errors=...) in the failed run.
+          with wave.open('windows/'+c+'.wav','rb') as f:
+              assert f.getnchannels()==1 and f.getframerate()==16000 and f.getsampwidth()==2
+              a=np.frombuffer(f.readframes(f.getnframes()),dtype='<i2').astype(np.float32)/32768.
+          assert len(a)>0 and abs(len(a)/16000-row['duration_sec'])<.1
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,info=model.transcribe(a,language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='بودكاست تونسي بالدارجة، فيه كلمات بالفرنسية والإنجليزية. e-commerce, produit, commandes, ads, creative, marketing, stock, CPA, break-even, livraison, confirmation.')
+          out=[]
+          for s in segments:
+              out.append(dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+          assert out,'Empty transcript requires review'
+          with open('out/transcript.json','w',encoding='utf8') as f: json.dump(out,f,ensure_ascii=False,indent=2)
+          with open('out/window.json','w',encoding='utf8') as f: json.dump(row,f,indent=2)
+          print('Window',c,'segments',len(out),'base',row['base_sec'])
+          # Time-coded text provides a fallback for editorial review without artifact transfer.
+          for s in out: print(f"{s['start']:.2f}–{s['end']:.2f} {s['text']}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-y4cb-transcript-${{ matrix.chunk }}
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
