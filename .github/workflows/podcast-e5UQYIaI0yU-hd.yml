@@ -1,0 +1,115 @@
+name: Podcast e5UQYIaI0yU native HD acquisition
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/podcast-e5UQYIaI0yU-hd.yml']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      matrix: ${{ steps.windows.outputs.matrix }}
+    steps:
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install -U 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Download native HD only
+        run: |
+          set -euo pipefail
+          mkdir -p source qa
+          URL='https://www.youtube.com/watch?v=e5UQYIaI0yU'
+          python -m yt_dlp --version > qa/yt-dlp-version.txt
+          ffmpeg -version > qa/ffmpeg-version.txt
+          python -m yt_dlp --no-playlist --js-runtimes deno --remote-components ejs:github -F "$URL" | tee qa/formats.txt
+          python -m yt_dlp --no-playlist --js-runtimes deno --remote-components ejs:github --no-progress --write-info-json -f 'bv[height>=1080][ext=mp4]+ba[ext=m4a]/b[height>=1080][ext=mp4]' --merge-output-format mp4 -o 'source/episode.%(ext)s' "$URL"
+          test -s source/episode.mp4
+          ffprobe -v error -show_streams -show_format -of json source/episode.mp4 > qa/source-probe.json
+          python - <<'PY'
+          import json
+          p=json.load(open('qa/source-probe.json'))
+          i=json.load(open('source/episode.info.json'))
+          v=next(s for s in p['streams'] if s['codec_type']=='video')
+          assert i['id']=='e5UQYIaI0yU'
+          assert v['width']>=1920 and v['height']>=1080, 'HOLD_SOURCE: below native HD'
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          d=float(p['format']['duration'])
+          assert abs(d-float(i['duration']))<=3, 'HOLD_SOURCE: incomplete duration'
+          q={k:i.get(k) for k in ['id','title','channel','duration','webpage_url','format_id','width','height','fps']}
+          json.dump(q,open('qa/source-provenance.json','w'),indent=2,ensure_ascii=False)
+          print(q,v['width'],v['height'],d)
+          PY
+          ffmpeg -v error -xerror -i source/episode.mp4 -map 0:v:0 -map 0:a:0 -f null -
+          sha256sum source/episode.mp4 > qa/source.sha256
+      - name: Export audio windows
+        id: windows
+        run: |
+          python - <<'PY'
+          import json,os,pathlib,subprocess
+          d=float(json.load(open('qa/source-probe.json'))['format']['duration'])
+          pathlib.Path('audio').mkdir(exist_ok=True)
+          windows=[]
+          k=0
+          while True:
+              base=max(0,k*480-30)
+              dur=min(540,d-base)
+              if dur<=0:break
+              n=f'{k:02}'
+              subprocess.run(['ffmpeg','-v','error','-y','-ss',str(base),'-i','source/episode.mp4','-t',str(dur),'-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',f'audio/{n}.wav'],check=True)
+              windows.append({'chunk':n,'base':base,'duration':dur})
+              if base+dur>=d-0.001:break
+              k+=1
+          json.dump(windows,open('qa/windows.json','w'),indent=2)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('matrix='+json.dumps([w['chunk'] for w in windows])+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e5UQYIaI0yU-source-HD
+          path: |
+            source/episode.mp4
+            qa/
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e5UQYIaI0yU-audio
+          path: audio/
+          compression-level: 0
+          retention-days: 2
+  transcript:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        chunk: ${{ fromJSON(needs.source.outputs.matrix) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: e5UQYIaI0yU-audio
+          path: audio
+      - run: python -m pip install faster-whisper
+      - name: Transcribe original audio
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: |
+          python - <<'PY'
+          import json,os
+          from faster_whisper import WhisperModel
+          m=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          s,_=m.transcribe('audio/'+os.environ['CHUNK']+'.wav',language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='بودكاست تونسي بالدارجة مع مصطلحات فرنسية وإنجليزية في الأعمال والتجارة.')
+          out=[dict(start=x.start,end=x.end,text=x.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in x.words or []]) for x in s]
+          json.dump(out,open('transcript.json','w'),ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e5UQYIaI0yU-transcript-${{ matrix.chunk }}
+          path: transcript.json
+          retention-days: 2
