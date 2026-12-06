@@ -1,0 +1,89 @@
+name: SocialFraud ten selected clips second-pass transcription
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/socialfraud-ten-reels-refine.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  refine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - clip: 1
+            start: 1158.05
+            end: 1208.55
+          - clip: 2
+            start: 1534.9
+            end: 1623.55
+          - clip: 3
+            start: 1815
+            end: 1908.3
+          - clip: 4
+            start: 3049
+            end: 3107.65
+          - clip: 5
+            start: 3225.15
+            end: 3251
+          - clip: 6
+            start: 3497.45
+            end: 3533
+          - clip: 7
+            start: 3632.15
+            end: 3714.45
+          - clip: 8
+            start: 3926.9
+            end: 3994.65
+          - clip: 9
+            start: 4102
+            end: 4188.95
+          - clip: 10
+            start: 4395.55
+            end: 4428.2
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Y4CbJl5jVWY-video
+          run-id: 47572340690
+          github-token: ${{ github.token }}
+          path: master
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare audio
+        env:
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          python -m pip install faster-whisper==1.2.1
+          src=$(find master -name '*.mp4' | head -1)
+          duration=$(python -c 'import os;print(float(os.environ["END"])-float(os.environ["START"]))')
+          ffmpeg -v error -y -ss "$START" -i "$src" -t "$duration" -vn -ar 16000 -ac 1 audio.wav
+      - name: Second pass in Tunisian Arabic
+        env:
+          CLIP: ${{ matrix.clip }}
+        run: |
+          python - <<'PY'
+          import os,json,wave,numpy as np
+          from faster_whisper import WhisperModel
+          with wave.open('audio.wav','rb') as f: a=np.frombuffer(f.readframes(f.getnframes()),dtype=np.int16).astype(np.float32)/32768
+          m=WhisperModel('turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segs,info=m.transcribe(a,language='ar',beam_size=5,word_timestamps=True,vad_filter=True,condition_on_previous_text=False,initial_prompt="بودكاست باللهجة التونسية على التجارة الإلكترونية والتصدير. Amazon, Etsy, FBA, FBM, listing, stock, shipping, Google Ads, Facebook, conversion, produit, budget, DDP.")
+          result=[]
+          for s in segs:
+              row=dict(start=s.start,end=s.end,text=s.text,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []])
+              result.append(row)
+              print(f'{s.start:.2f}-{s.end:.2f}: {s.text}',flush=True)
+          with open(f'refined-{int(os.environ["CLIP"]):02d}.json','w') as f:json.dump(result,f,ensure_ascii=False)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ten-reels-refined-${{ matrix.clip }}
+          path: refined-*.json
+          retention-days: 2
