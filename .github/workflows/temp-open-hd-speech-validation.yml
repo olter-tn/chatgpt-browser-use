@@ -1,0 +1,124 @@
+name: Open-license HD real-speech validation (non-production)
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/temp-open-hd-speech-validation.yml'
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Prepare tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 -m pip install --user 'faster-whisper' av numpy
+          python3 -m pip show faster-whisper ctranslate2 av
+      - name: Fetch explicitly licensed test fixture and prepare master
+        run: |
+          set -euo pipefail
+          mkdir -p source qa windows window
+          curl -fL --retry 2 --max-time 120 -A 'SocialFraud-Validation/1.0 (licensed Wikimedia media test)' 'https://upload.wikimedia.org/wikipedia/commons/9/9c/WIKITONGUES-_Mounir_speaking_Tunisian_Arabic.webm' -o source/native.webm
+          printf '%s\n' 'WIKITONGUES: Mounir speaking Tunisian Arabic; Wikitongues / recording by Satdeep Gill; CC BY 3.0 https://creativecommons.org/licenses/by/3.0/; original https://commons.wikimedia.org/wiki/File:WIKITONGUES-_Mounir_speaking_Tunisian_Arabic.webm; modified: transcoded to H.264/AAC, generated ASR for technical testing only; no channel publication.' > qa/ATTRIBUTION.txt
+          ffprobe -v error -show_streams -show_format -of json source/native.webm > qa/native-probe.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open('qa/native-probe.json'))
+          v=next(s for s in p['streams'] if s['codec_type']=='video')
+          assert v['width']>=1920 and v['height']>=1080
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          assert 60<=float(p['format']['duration'])<=65
+          print('ORIGINAL',v['width'],v['height'],p['format']['duration'])
+          PY
+          ffmpeg -v error -y -i source/native.webm -map 0:v:0 -map 0:a:0 -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart source/episode.mp4
+          ffprobe -v error -show_streams -show_format -of json source/episode.mp4 > qa/source-probe.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open('qa/source-probe.json')); n=json.load(open('qa/native-probe.json'))
+          v=next(s for s in p['streams'] if s['codec_type']=='video')
+          assert (v['width'],v['height'])==(1920,1080)
+          assert abs(float(p['format']['duration'])-float(n['format']['duration']))<.2
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          print('MASTER',v['width'],v['height'],p['format']['duration'])
+          PY
+          ffmpeg -v error -xerror -i source/episode.mp4 -map 0:v:0 -map 0:a:0 -f null -
+          sha256sum source/native.webm source/episode.mp4 > qa/source.sha256
+      - name: Run documented window extraction
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, math, pathlib, subprocess as sp
+          src=pathlib.Path('source/episode.mp4')
+          p=json.loads(sp.check_output(['ffprobe','-v','error','-show_format','-of','json',str(src)]))
+          D=float(p['format']['duration']); assert D>0
+          pathlib.Path('windows').mkdir(exist_ok=True)
+          rows=[]; i=0
+          while True:
+              base=max(0,i*480-30); duration=min(540,D-base)
+              if duration<=0: break
+              path=f'windows/{i:02d}.wav'
+              sp.run(['ffmpeg','-v','error','-y','-ss',str(base),'-i',str(src),'-t',str(duration),
+                      '-map','0:a:0','-ac','1','-ar','16000','-c:a','pcm_s16le',path],check=True)
+              q=json.loads(sp.check_output(['ffprobe','-v','error','-show_format','-of','json',path]))
+              actual=float(q['format']['duration'])
+              if abs(actual-duration)>.1: raise ValueError(f'Unexpected audio coverage: {path}')
+              rows.append(dict(chunk=i,base_sec=base,duration_sec=actual,path=path))
+              if base+duration>=D-0.001: break
+              i+=1
+          pathlib.Path('windows/map.json').write_text(json.dumps(rows,indent=2))
+          PY
+          cp windows/00.wav window/00.wav
+      - name: Execute documented real speech ASR
+        env:
+          CHUNK: '00'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import av, numpy as np, json, os
+          from faster_whisper import WhisperModel
+          r = av.AudioResampler(format='s16', layout='mono', rate=16000)
+          parts = []
+          with av.open('window/' + os.environ['CHUNK'] + '.wav') as c:
+              for frame in c.decode(audio=0):
+                  for f in r.resample(frame):
+                      parts.append(f.to_ndarray().flatten())
+              for f in r.resample(None):
+                  parts.append(f.to_ndarray().flatten())
+          if not parts: raise ValueError('Empty ASR window')
+          a = np.concatenate(parts).astype('float32') / 32768.
+          model = WhisperModel('large-v3-turbo', device='cpu',
+                               compute_type='int8', cpu_threads=4)
+          segs, _ = model.transcribe(
+              a, language='ar', word_timestamps=True, beam_size=3,
+              condition_on_previous_text=False, vad_filter=True,
+              initial_prompt='بودكاست تونسي بالدارجة على التجارة الإلكترونية. e-commerce, produit, commandes, ads, creative, marketing, stock, CPA, break-even, livraison, confirmation.')
+          out = []
+          for s in segs:
+              out.append(dict(start=s.start, end=s.end, text=s.text,
+                              words=[dict(start=w.start, end=w.end, word=w.word,
+                                          probability=w.probability)
+                                     for w in s.words or []]))
+          with open('transcript.json', 'w', encoding='utf8') as f:
+              json.dump(out, f, ensure_ascii=False, indent=2)
+          words=[w for s in out for w in s['words']]
+          assert words and all(0<=w['start']<=w['end']<=len(a)/16000+.1 for w in words)
+          assert all(0<=w['probability']<=1 for w in words)
+          print('ASR',len(out),'segments',len(words),'words',len(a)/16000,'audio seconds')
+          PY
+      - name: Transport open-license fixture only
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-license-hd-speech-fixture
+          path: |
+            source/native.webm
+            source/episode.mp4
+            qa/
+            windows/map.json
+            transcript.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
