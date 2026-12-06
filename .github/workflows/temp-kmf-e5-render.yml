@@ -1,0 +1,50 @@
+name: KolMehouFlous e5UQYIaI0yU short rendering
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-kmf-e5-render.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 22
+      matrix:
+        chunk: ["01","02","03","04","05","06","09","10"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kmf-e5-window-${{ matrix.chunk }}
+          run-id: 47625786500
+          github-token: ${{ github.token }}
+          path: window
+      - uses: actions/download-artifact@v4
+        with:
+          name: kmf-e5-transcript-${{ matrix.chunk }}
+          run-id: 47625786500
+          github-token: ${{ github.token }}
+          path: transcript
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install rendering dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install 'numpy<2.3' scipy 'opencv-python-headless==4.11.0.86' pillow
+      - name: Render and validate
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: python temp_kmf_e5_renderer.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kmf-e5-render-${{ matrix.chunk }}
+          path: out/
+          compression-level: 0
+          retention-days: 2
