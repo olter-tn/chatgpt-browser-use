@@ -1,0 +1,109 @@
+name: SocialFraud native HD pilot acquisition
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/socialfraud-hd-pilot-y4cb.yml'
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SOURCE_URL: https://www.youtube.com/watch?v=Y4CbJl5jVWY
+      EXPECTED_ID: Y4CbJl5jVWY
+      EXPECTED_DURATION_SEC: '5785'
+    steps:
+      - name: Initialize previously configured network
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create warp-net
+          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..20}; do
+            result=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
+            if grep -qE '^warp=(on|plus)$' <<< "$result"; then echo 'Configured network ready'; exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          df -h .
+      - name: Probe native HD and check access
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p source qa
+          deno --version
+          python3 -m yt_dlp --version
+          cat > qa/options.sh <<'SH'
+          opts=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist)
+          selector='bv[width>=1920][height>=1080]+ba/b[width>=1920][height>=1080]'
+          SH
+          source qa/options.sh
+          if ! python3 -m yt_dlp "${opts[@]}" --simulate --no-progress -f "$selector" --print '%(id)s' --print '%(format_id)s %(width)sx%(height)s %(duration)s' "$SOURCE_URL" > qa/selected.txt 2> qa/probe.stderr; then
+            echo 'HOLD_SOURCE: selection failed; no alternate access route attempted.'
+            grep -Ei 'sign in|verification|403|not available|requested format|ERROR' qa/probe.stderr | sed -E 's#https?://[^ ]+#[URL]#g' || true
+            exit 1
+          fi
+          if grep -Eiq 'sign in|verify you|confirm you|not a bot|HTTP Error 403|login required|age.restricted|members.only|private video' qa/probe.stderr; then
+            echo 'HOLD_ACCESS'; exit 1
+          fi
+          [[ "$(head -n1 qa/selected.txt)" == "$EXPECTED_ID" ]]
+          cat qa/selected.txt
+          touch qa/probe-reviewed
+      - name: Download selected native HD media
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -f qa/probe-reviewed
+          source qa/options.sh
+          if ! python3 -m yt_dlp "${opts[@]}" --no-progress --retries 0 --fragment-retries 0 -f "$selector" --merge-output-format mkv --print-to-file after_move:filepath qa/native-path.txt -o 'source/native.%(ext)s' "$SOURCE_URL" > qa/download.stdout 2> qa/download.stderr; then
+            echo 'HOLD_SOURCE: HD media transfer failed; no low-resolution fallback or alternative access route attempted.'
+            grep -Ei 'sign in|verification|403|not available|requested format|ERROR' qa/download.stderr | sed -E 's#https?://[^ ]+#[URL]#g' || true
+            exit 1
+          fi
+          native=$(cat qa/native-path.txt)
+          test -s "$native"
+          ffprobe -v error -show_streams -show_format -of json "$native" > qa/native-probe.json
+          ffmpeg -v error -n -i "$native" -map 0:v:0 -map 0:a:0 -c copy -movflags +faststart source/Y4CbJl5jVWY_HD.mp4
+      - name: Validate complete master
+        shell: bash
+        run: |
+          set -euo pipefail
+          ffprobe -v error -show_streams -show_format -of json source/Y4CbJl5jVWY_HD.mp4 > qa/master-probe.json
+          python3 - <<'PY'
+          import json, os
+          p=json.load(open('qa/master-probe.json'))
+          v=next(s for s in p['streams'] if s['codec_type']=='video')
+          assert v['width']>=1920 and v['height']>=1080, 'HOLD_SOURCE: below HD'
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          d=float(p['format']['duration'])
+          expected=float(os.environ['EXPECTED_DURATION_SEC'])
+          assert abs(d-expected)<=max(2,expected*.001), 'HOLD_SOURCE: incomplete duration'
+          print('Measured master:', v['width'],v['height'],v['codec_name'],v['avg_frame_rate'],d,p['format']['size'])
+          PY
+          ffmpeg -v error -xerror -i source/Y4CbJl5jVWY_HD.mp4 -map 0:v:0 -map 0:a:0 -f null -
+          sha256sum source/Y4CbJl5jVWY_HD.mp4 | tee qa/master.sha256
+      - name: Transfer authorized public-source media artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: socialfraud-Y4CbJl5jVWY-HD
+          path: |
+            source/Y4CbJl5jVWY_HD.mp4
+            qa/master.sha256
+            qa/master-probe.json
+            qa/selected.txt
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
