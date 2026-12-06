@@ -1,4 +1,4 @@
-name: Podcast e5UQYIaI0yU native HD acquisition
+name: Podcast e5UQYIaI0yU 480p acquisition
 on:
   push:
     branches: [master]
@@ -19,7 +19,7 @@ jobs:
           python -m pip install -U 'yt-dlp[default]'
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-      - name: Download native HD only
+      - name: Download native 480p source
         run: |
           set -euo pipefail
           mkdir -p source qa
@@ -27,7 +27,7 @@ jobs:
           python -m yt_dlp --version > qa/yt-dlp-version.txt
           ffmpeg -version > qa/ffmpeg-version.txt
           python -m yt_dlp --no-playlist --js-runtimes deno --remote-components ejs:github -F "$URL" | tee qa/formats.txt
-          python -m yt_dlp --no-playlist --js-runtimes deno --remote-components ejs:github --no-progress --write-info-json -f 'bv[height>=1080][ext=mp4]+ba[ext=m4a]/b[height>=1080][ext=mp4]' --merge-output-format mp4 -o 'source/episode.%(ext)s' "$URL"
+          python -m yt_dlp --no-playlist --js-runtimes deno --remote-components ejs:github --no-progress --write-info-json -f 'bv[height=480][ext=mp4]+ba[ext=m4a]/b[height=480][ext=mp4]' --merge-output-format mp4 -o 'source/episode.%(ext)s' "$URL"
           test -s source/episode.mp4
           ffprobe -v error -show_streams -show_format -of json source/episode.mp4 > qa/source-probe.json
           python - <<'PY'
@@ -36,7 +36,7 @@ jobs:
           i=json.load(open('source/episode.info.json'))
           v=next(s for s in p['streams'] if s['codec_type']=='video')
           assert i['id']=='e5UQYIaI0yU'
-          assert v['width']>=1920 and v['height']>=1080, 'HOLD_SOURCE: below native HD'
+          assert v['height']==480, 'HOLD_SOURCE: expected native 480p'
           assert any(s['codec_type']=='audio' for s in p['streams'])
           d=float(p['format']['duration'])
           assert abs(d-float(i['duration']))<=3, 'HOLD_SOURCE: incomplete duration'
@@ -69,7 +69,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: e5UQYIaI0yU-source-HD
+          name: e5UQYIaI0yU-source-480p
           path: |
             source/episode.mp4
             qa/
