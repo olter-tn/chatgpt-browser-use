@@ -1,0 +1,50 @@
+name: GJT word timed transcript
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-gjt-transcribe.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  asr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        chunk: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gjt-native-metadata
+          run-id: 47807006242
+          github-token: ${{ github.token }}
+          path: media
+      - run: |
+          python -m pip install faster-whisper
+          ffmpeg -version || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Word aligned transcription
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: |
+          ffmpeg -v error -ss $((CHUNK*215)) -i media/audio.ogg -t 245 -ac 1 -ar 16000 -f s16le audio.raw
+          python - <<'PY'
+          import os,json,numpy as np
+          from faster_whisper import WhisperModel
+          base=int(os.environ['CHUNK'])*215
+          audio=np.fromfile('audio.raw',dtype=np.int16).astype(np.float32)/32768
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=model.transcribe(audio,language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='بودكاست كلام المال باللهجة المصرية، عن الفلوس والميزانية والادخار والضغط المجتمعي والذهب والأفراح والمدارس والدروس الخصوصية.')
+          data=[]
+          for s in segments:
+              data.append(dict(start=base+s.start,end=base+s.end,text=s.text,words=[dict(start=base+w.start,end=base+w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+              print(base+s.start,base+s.end,s.text,flush=True)
+          json.dump(data,open('transcript.json','w'),ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gjt-transcript-${{ matrix.chunk }}
+          path: transcript.json
+          retention-days: 1
