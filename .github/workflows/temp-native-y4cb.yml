@@ -3,6 +3,9 @@ on:
   push:
     branches: [master]
     paths: ['.github/workflows/temp-native-y4cb.yml']
+concurrency:
+  group: native-y4cb
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -24,24 +27,48 @@ jobs:
             sleep 2
           done
           exit 1
-      - name: Retrieve source without scaling
+      - name: Retrieve complete native source with bounded retries
         run: |
           set -euo pipefail
           URL='https://www.youtube.com/watch?v=Y4CbJl5jVWY'
-          OPT=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --no-playlist --no-progress)
-          for client in web_embedded; do
-            python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -J "$URL" > "$client.json" || true
-            python -c "import json; d=json.load(open('$client.json')); print(d.get('title'),d.get('duration')); print([(f['format_id'],f.get('width'),f.get('height'),f.get('vcodec'),f.get('acodec')) for f in d.get('formats',[])])" || true
+          OPT=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --no-playlist --no-progress --socket-timeout 15 --retries 2 --fragment-retries 1 --abort-on-unavailable-fragments --no-continue)
+          for client in web_embedded web_safari tv android_vr; do
+            python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -F "$URL" || true
           done
-          for client in web_embedded web_safari tv; do
-            python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -f 'bv*[height<=1080][height>=720]+ba/b[height<=1080][height>=720]' --merge-output-format mkv -o 'source.%(ext)s' "$URL" && break
+          ok=0
+          for client in web_embedded tv android_vr web_safari; do
+            rm -f source.*
+            if timeout 240 python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -f 'bv*[height<=1080][height>=720][protocol=https]+ba[protocol=https]/b[height>=720][protocol=https]' --merge-output-format mkv -o 'source.%(ext)s' "$URL"; then
+              ok=1
+              break
+            fi
           done
-          if ! ls source.* >/dev/null 2>&1; then
-            python -m yt_dlp "${OPT[@]}" --extractor-args youtube:player_client=web_embedded -f 18 -o source.mp4 "$URL"
+          if [ "$ok" = 0 ]; then
+            for client in web_embedded android_vr tv; do
+              rm -f source.*
+              if timeout 180 python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -f '18/b[protocol=https]' -o 'source.%(ext)s' "$URL"; then
+                ok=1
+                break
+              fi
+            done
           fi
-          SOURCE=$(find . -maxdepth 1 -type f -name 'source.*' | head -1)
+          if [ "$ok" = 0 ]; then
+            rm -f source.*
+            timeout 240 python -m yt_dlp "${OPT[@]}" --extractor-args youtube:player_client=web_embedded --concurrent-fragments 4 -f 'b[height<=1080][height>=720][protocol^=m3u8]/b[protocol^=m3u8]' -o 'source.%(ext)s' "$URL"
+          fi
+          SOURCE=$(find . -maxdepth 1 -type f \( -name 'source.mp4' -o -name 'source.mkv' -o -name 'source.webm' \) | head -1)
+          test -n "$SOURCE"
           ffprobe -v error -show_streams -show_format -of json "$SOURCE" > probe.json
-          ffmpeg -v error -i "$SOURCE" -vn -c:a libopus -b:a 40k audio.ogg
+          python - <<'PY'
+          import json
+          p=json.load(open('probe.json'))
+          d=float(p['format']['duration'])
+          assert abs(d-5785)<15, f'Unexpected duration {d}; refuse partial source'
+          assert any(s['codec_type']=='video' for s in p['streams'])
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          print('Source duration and streams verified',d)
+          PY
+          ffmpeg -v error -xerror -i "$SOURCE" -vn -c:a libopus -b:a 40k audio.ogg
           ls -lh "$SOURCE" audio.ogg
       - uses: actions/upload-artifact@v4
         with:
