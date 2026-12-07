@@ -1,0 +1,99 @@
+name: Native source for Y4CbJl5jVWY
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-native-y4cb.yml']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install FFmpeg and yt-dlp
+        run: |
+          ffmpeg -version || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+          python -m pip install --pre -U 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Start WARP
+        run: |
+          docker run -d --name warp -p 127.0.0.1:1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..30}; do
+            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Retrieve source without scaling
+        run: |
+          set -euo pipefail
+          URL='https://www.youtube.com/watch?v=Y4CbJl5jVWY'
+          OPT=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --no-playlist --no-progress)
+          for client in web_embedded; do
+            python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -J "$URL" > "$client.json" || true
+            python -c "import json; d=json.load(open('$client.json')); print(d.get('title'),d.get('duration')); print([(f['format_id'],f.get('width'),f.get('height'),f.get('vcodec'),f.get('acodec')) for f in d.get('formats',[])])" || true
+          done
+          for client in web_embedded web_safari tv; do
+            python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -f 'bv*[height<=1080][height>=720]+ba/b[height<=1080][height>=720]' --merge-output-format mkv -o 'source.%(ext)s' "$URL" && break
+          done
+          if ! ls source.* >/dev/null 2>&1; then
+            python -m yt_dlp "${OPT[@]}" --extractor-args youtube:player_client=web_embedded -f 18 -o source.mp4 "$URL"
+          fi
+          SOURCE=$(find . -maxdepth 1 -type f -name 'source.*' | head -1)
+          ffprobe -v error -show_streams -show_format -of json "$SOURCE" > probe.json
+          ffmpeg -v error -i "$SOURCE" -vn -c:a libopus -b:a 40k audio.ogg
+          ls -lh "$SOURCE" audio.ogg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: y4cb-native-metadata
+          path: |
+            *.json
+            audio.ogg
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: y4cb-native-source
+          path: source.*
+          compression-level: 0
+          retention-days: 3
+
+  asr:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: y4cb-native-metadata
+          path: media
+      - run: |
+          python -m pip install faster-whisper
+          ffmpeg -version || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Word aligned transcription
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: |
+          ffmpeg -v error -ss $((CHUNK*290)) -i media/audio.ogg -t 320 -ac 1 -ar 16000 -f s16le audio.raw
+          python - <<'PY'
+          import os,json,numpy as np
+          from faster_whisper import WhisperModel
+          base=int(os.environ['CHUNK'])*290
+          audio=np.fromfile('audio.raw',dtype=np.int16).astype(np.float32)/32768
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=model.transcribe(audio,language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='حوار وبودكاست باللغة العربية، مع المصطلحات التقنية والاقتصادية عند ورودها.')
+          data=[]
+          for s in segments:
+              data.append(dict(start=base+s.start,end=base+s.end,text=s.text,words=[dict(start=base+w.start,end=base+w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+              print(base+s.start,base+s.end,s.text,flush=True)
+          json.dump(data,open('transcript.json','w'),ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: y4cb-transcript-${{ matrix.chunk }}
+          path: transcript.json
+          retention-days: 3
