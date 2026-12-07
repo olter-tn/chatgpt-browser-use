@@ -1,4 +1,4 @@
-name: Temporary YouTube exact download
+name: Retrieve Sculta sandbox package
 on:
   push:
     branches: [master]
@@ -9,42 +9,16 @@ permissions:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: Start Cloudflare WARP proxy
-        shell: bash
+      - name: Retrieve official sandbox release
         run: |
           set -euxo pipefail
-          docker network create warp-net || true
-          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
-          for i in {1..20}; do
-            RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
-            echo "$RESULT"
-            echo "$RESULT" | grep -qE 'warp=(on|plus)' && exit 0
-            sleep 2
-          done
-          exit 1
-      - name: Install yt-dlp and Deno
-        shell: bash
-        run: |
-          set -euxo pipefail
-          python3 -m pip install --user -U --pre 'yt-dlp[default,curl-cffi]'
-          curl -fsSL https://deno.land/install.sh | sh
-          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-      - name: Download exact requested video
-        shell: bash
-        run: |
-          set -euxo pipefail
-          deno --version
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -f 'bv[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/18' --merge-output-format mp4 --write-info-json -o 'Qq4_sqlvCBc.%(ext)s' 'https://www.youtube.com/watch?v=Qq4_sqlvCBc'
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --skip-download --write-auto-subs --sub-langs 'en' --sub-format json3 -o 'Qq4_sqlvCBc.%(ext)s' 'https://www.youtube.com/watch?v=Qq4_sqlvCBc' || true
-          test -s Qq4_sqlvCBc.mp4
-          command -v ffprobe >/dev/null && ffprobe -v error -show_streams Qq4_sqlvCBc.mp4 || true
-          ls -lh Qq4_sqlvCBc.*
-      - name: Upload exact video artifact
-        uses: actions/upload-artifact@v4
+          curl -fL --retry 3 https://github.com/wrong-nebula/sculta/releases/latest/download/sculta-sandbox-linux-x86_64.zip -o sculta-sandbox-linux-x86_64.zip
+          unzip -l sculta-sandbox-linux-x86_64.zip
+      - uses: actions/upload-artifact@v4
         with:
-          name: Qq4_sqlvCBc-video
-          path: Qq4_sqlvCBc.*
+          name: sculta-sandbox-package
+          path: sculta-sandbox-linux-x86_64.zip
           if-no-files-found: error
           retention-days: 1
