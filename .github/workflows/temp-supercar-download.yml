@@ -36,13 +36,13 @@ jobs:
         run: |
           set -euxo pipefail
           deno --version
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -f 'bv[height=720][ext=mp4]+ba[ext=m4a]/b[height=720][ext=mp4]/bv[height=720]+ba' --merge-output-format mp4 --write-subs --write-auto-subs --sub-langs 'ar.*,fr.*,en.*' --sub-format 'json3' -o 'Y4CbJl5jVWY.%(ext)s' 'https://www.youtube.com/watch?v=Y4CbJl5jVWY'
-          ffprobe -v error -show_streams Y4CbJl5jVWY.mp4
-          ls -lh Y4CbJl5jVWY.*
+          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -f 'bv[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/18' --merge-output-format mp4 --write-subs --write-auto-subs --sub-langs 'en.*,ar.*,fr.*' --sub-format 'json3' -o 'Qq4_sqlvCBc.%(ext)s' 'https://www.youtube.com/watch?v=Qq4_sqlvCBc'
+          ffprobe -v error -show_streams Qq4_sqlvCBc.mp4
+          ls -lh Qq4_sqlvCBc.*
       - name: Upload exact video artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Y4CbJl5jVWY-video
-          path: Y4CbJl5jVWY.*
+          name: Qq4_sqlvCBc-video
+          path: Qq4_sqlvCBc.*
           if-no-files-found: error
           retention-days: 1
