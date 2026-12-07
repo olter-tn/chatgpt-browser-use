@@ -1,4 +1,4 @@
-name: Retrieve Sculta sandbox package
+name: Retrieve offline 3D engine
 on:
   push:
     branches: [master]
@@ -11,14 +11,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Retrieve official sandbox release
+      - name: Collect npm package and demonstration files
         run: |
           set -euxo pipefail
-          curl -fL --retry 3 https://github.com/wrong-nebula/sculta/releases/latest/download/sculta-sandbox-linux-x86_64.zip -o sculta-sandbox-linux-x86_64.zip
-          unzip -l sculta-sandbox-linux-x86_64.zip
+          mkdir bundle
+          cd bundle
+          npm pack sculta-3d || npm pack forma-3d
+          curl -fL --retry 1 https://codeload.github.com/47thtechcorner/RayCodes_Forma/zip/refs/heads/main -o demo.zip || true
+          ls -lh
       - uses: actions/upload-artifact@v4
         with:
-          name: sculta-sandbox-package
-          path: sculta-sandbox-linux-x86_64.zip
+          name: forma-offline-package
+          path: bundle/*
           if-no-files-found: error
           retention-days: 1
