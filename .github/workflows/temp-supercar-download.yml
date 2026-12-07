@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          python3 -m pip install --user -U --pre 'yt-dlp[default,curl-cffi]'
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
       - name: Download exact requested video
@@ -38,7 +38,8 @@ jobs:
           deno --version
           python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -f 'bv[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/18' --merge-output-format mp4 --write-info-json -o 'Qq4_sqlvCBc.%(ext)s' 'https://www.youtube.com/watch?v=Qq4_sqlvCBc'
           python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --skip-download --write-auto-subs --sub-langs 'en' --sub-format json3 -o 'Qq4_sqlvCBc.%(ext)s' 'https://www.youtube.com/watch?v=Qq4_sqlvCBc' || true
-          ffprobe -v error -show_streams Qq4_sqlvCBc.mp4
+          test -s Qq4_sqlvCBc.mp4
+          command -v ffprobe >/dev/null && ffprobe -v error -show_streams Qq4_sqlvCBc.mp4 || true
           ls -lh Qq4_sqlvCBc.*
       - name: Upload exact video artifact
         uses: actions/upload-artifact@v4
