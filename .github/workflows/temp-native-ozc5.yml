@@ -1,0 +1,126 @@
+name: Native source for ozC5Iy7Hoqs
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-native-ozc5.yml']
+concurrency:
+  group: native-ozc5
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install FFmpeg and yt-dlp
+        run: |
+          ffmpeg -version || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+          python -m pip install --pre -U 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Start WARP
+        run: |
+          docker run -d --name warp -p 127.0.0.1:1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..30}; do
+            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Retrieve complete native source with bounded retries
+        run: |
+          set -euo pipefail
+          URL='https://www.youtube.com/watch?v=ozC5Iy7Hoqs'
+          OPT=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --no-playlist --no-progress --socket-timeout 15 --retries 2 --fragment-retries 1 --abort-on-unavailable-fragments --no-continue)
+          for client in web_embedded web_safari tv android_vr; do
+            python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -F "$URL" || true
+          done
+          ok=0
+          for client in web_embedded tv android_vr web_safari; do
+            rm -f source.*
+            if timeout 240 python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -f 'bv*[height<=1080][height>=720][protocol=https]+ba[protocol=https]/b[height>=720][protocol=https]' --merge-output-format mkv -o 'source.%(ext)s' "$URL"; then
+              ok=1
+              break
+            fi
+          done
+          if [ "$ok" = 0 ]; then
+            for client in web_embedded android_vr tv; do
+              rm -f source.*
+              if timeout 180 python -m yt_dlp "${OPT[@]}" --extractor-args "youtube:player_client=$client" -f '18/b[protocol=https]' -o 'source.%(ext)s' "$URL"; then
+                ok=1
+                break
+              fi
+            done
+          fi
+          if [ "$ok" = 0 ]; then
+            rm -f source.*
+            timeout 240 python -m yt_dlp "${OPT[@]}" --extractor-args youtube:player_client=web_embedded --concurrent-fragments 4 -f 'b[height<=1080][height>=720][protocol^=m3u8]/b[protocol^=m3u8]' -o 'source.%(ext)s' "$URL"
+          fi
+          SOURCE=$(find . -maxdepth 1 -type f \( -name 'source.mp4' -o -name 'source.mkv' -o -name 'source.webm' \) | head -1)
+          test -n "$SOURCE"
+          ffprobe -v error -show_streams -show_format -of json "$SOURCE" > probe.json
+          python - <<'PY'
+          import json
+          p=json.load(open('probe.json'))
+          d=float(p['format']['duration'])
+          assert abs(d-7150)<15, f'Unexpected duration {d}; refuse partial source'
+          assert any(s['codec_type']=='video' for s in p['streams'])
+          assert any(s['codec_type']=='audio' for s in p['streams'])
+          print('Source duration and streams verified',d)
+          PY
+          ffmpeg -v error -xerror -i "$SOURCE" -vn -c:a libopus -b:a 40k audio.ogg
+          ls -lh "$SOURCE" audio.ogg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ozc5-native-metadata
+          path: |
+            *.json
+            audio.ogg
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ozc5-native-source
+          path: source.*
+          compression-level: 0
+          retention-days: 7
+
+  asr:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 25
+      matrix:
+        chunk: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ozc5-native-metadata
+          path: media
+      - run: |
+          python -m pip install faster-whisper
+          ffmpeg -version || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Word aligned transcription
+        env:
+          CHUNK: ${{ matrix.chunk }}
+        run: |
+          ffmpeg -v error -ss $((CHUNK*290)) -i media/audio.ogg -t 320 -ac 1 -ar 16000 -f s16le audio.raw
+          python - <<'PY'
+          import os,json,numpy as np
+          from faster_whisper import WhisperModel
+          base=int(os.environ['CHUNK'])*290
+          audio=np.fromfile('audio.raw',dtype=np.int16).astype(np.float32)/32768
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=model.transcribe(audio,language='ar',word_timestamps=True,beam_size=3,condition_on_previous_text=False,vad_filter=True,initial_prompt='حوار وبودكاست باللغة العربية، مع المصطلحات التقنية والاقتصادية عند ورودها.')
+          data=[]
+          for s in segments:
+              data.append(dict(start=base+s.start,end=base+s.end,text=s.text,words=[dict(start=base+w.start,end=base+w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+              print(base+s.start,base+s.end,s.text,flush=True)
+          json.dump(data,open('transcript.json','w'),ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ozc5-transcript-${{ matrix.chunk }}
+          path: transcript.json
+          retention-days: 7
