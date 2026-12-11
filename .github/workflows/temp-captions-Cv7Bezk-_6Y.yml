@@ -1,0 +1,28 @@
+name: Public captions probe Cv7Bezk-_6Y
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/temp-captions-Cv7Bezk-_6Y.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  captions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public metadata and captions only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'yt-dlp[default]'
+          mkdir -p output
+          URL='https://www.youtube.com/watch?v=Cv7Bezk-_6Y'
+          python3 -m yt_dlp --no-playlist --skip-download --socket-timeout 10 --retries 0 --write-info-json --write-subs --write-auto-subs --sub-langs 'ar.*,en.*,fr.*' --sub-format 'json3/vtt' -o 'output/source.%(ext)s' "$URL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cv7Bezk-_6Y-public-captions
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
