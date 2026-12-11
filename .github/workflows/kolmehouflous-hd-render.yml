@@ -1,0 +1,118 @@
+name: KolMehouFlous HD pilot render
+on:
+  workflow_run:
+    workflows: ["KolMehouFlous HD source match"]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kolmehouflous-hd-source
+          path: input
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Install rendering tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-noto-core
+          python3 -m pip install --user faster-whisper opencv-python-headless numpy
+      - name: Render verified source and draft subtitles
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          python3 - <<'PY'
+          import glob,json,subprocess,cv2,numpy as np,os
+          from faster_whisper import WhisperModel
+          m=json.load(open('input/match.json'))
+          if m['source']!='Y4CbJl5jVWY' or m['original']!='fLGPDNCYdv8':
+              raise SystemExit('Unexpected source or target')
+          if min(x['score'] for x in m['matches'])<.35 or max(abs(x['start']-m['start']) for x in m['matches'])>.6:
+              raise SystemExit('Unverified source')
+          src=glob.glob('input/podcast-HD.*')[0]
+          probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',src]))
+          v=next(s for s in probe['streams'] if s['codec_type']=='video')
+          w,h=v['width'],v['height']
+          if h<1080:raise SystemExit('HD source not available')
+          start=min(2,m['start'])
+          dur=m['duration']
+          cap=cv2.VideoCapture(src)
+          cascade=cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_frontalface_default.xml')
+          centers=[]
+          for t in np.arange(start,start+dur,1.5):
+              cap.set(cv2.CAP_PROP_POS_MSEC,t*1000)
+              ok,frame=cap.read()
+              if not ok:continue
+              small=cv2.resize(frame,(640,round(h*640/w)))
+              faces=cascade.detectMultiScale(cv2.cvtColor(small,cv2.COLOR_BGR2GRAY),scaleFactor=1.1,minNeighbors=5,minSize=(32,32))
+              if len(faces):
+                  x,y,fw,fh=max(faces,key=lambda a:a[2]*a[3])
+                  centers.append((x+fw/2)*w/640)
+          cap.release()
+          if len(centers)<5:raise SystemExit('Speaker crop requires human review')
+          cropw=int(h*9/16)//2*2
+          center=float(np.median(centers))
+          x=int(np.clip(center-cropw/2,0,w-cropw))//2*2
+          subprocess.run(['ffmpeg','-v','error','-y','-ss',str(start),'-i',src,'-t',str(dur),'-vn','-ac','1','-ar','16000','speech.wav'],check=True)
+          model=WhisperModel('large-v3-turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,info=model.transcribe('speech.wav',language='ar',word_timestamps=True,beam_size=5,vad_filter=True,initial_prompt='بودكاست تونسي باللهجة التونسية، تجارة إلكترونية، Amazon، Etsy، Best Seller، إعلانات، دولارات، ترافيك، ميزانية.')
+          words=[word for seg in segments for word in (seg.words or []) if word.word.strip()]
+          if not words:raise SystemExit('No transcript')
+          def stamp(t):
+              n=round(max(t,0)*100);return f'{n//360000}:{n//6000%60:02d}:{n//100%60:02d}.{n%100:02d}'
+          def esc(s):
+              return s.replace(chr(92),'').replace('{','').replace('}','').strip()
+          cues=[];group=[]
+          for word in words:
+              if group and (len(group)>=5 or len(' '.join(z.word.strip() for z in group+[word]))>32 or word.start-group[0].start>2.4 or word.start-group[-1].end>.5):
+                  cues.append(group);group=[]
+              group.append(word)
+          if group:cues.append(group)
+          header="""[Script Info]
+          ScriptType: v4.00+
+          PlayResX: 1080
+          PlayResY: 1920
+          WrapStyle: 0
+          ScaledBorderAndShadow: yes
+          [V4+ Styles]
+          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+          Style: Caption,Noto Sans Arabic,68,&H00FFFFFF,&H0000E7FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,1,2,96,140,395,1
+          Style: Credit,Noto Sans Arabic,42,&H00FFFFFF,&H00FFFFFF,&H88000000,&H88000000,-1,0,0,0,100,100,0,0,3,12,0,8,60,60,65,1
+          [Events]
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+          """.replace('\n          ','\n')
+          lines=[header,f'Dialogue: 0,0:00:00.00,{stamp(dur)},Credit,,0,0,0,,Fulfillment Bridge | Podcast #1\n']
+          draft=[]
+          bs=chr(92)
+          for i,g in enumerate(cues):
+              a=max(0,g[0].start);b=min(dur,g[-1].end+.12,cues[i+1][0].start if i+1<len(cues) else dur)
+              if b<=a:continue
+              tokens=[esc(q.word) for q in g]
+              k=max(range(len(tokens)),key=lambda j:(any(c.isdigit() for c in tokens[j]),len(tokens[j])))
+              tokens[k]='{'+bs+'c&H00E7FF&}'+tokens[k]+'{'+bs+'c&HFFFFFF&}'
+              lines.append(f'Dialogue: 0,{stamp(a)},{stamp(b)},Caption,,0,0,0,,'+ ' '.join(tokens)+'\n')
+              draft.append({'start':a,'end':b,'text':' '.join(esc(q.word) for q in g)})
+          open('output/captions_draft.ass','w').writelines(lines)
+          json.dump(draft,open('output/captions_draft.json','w'),ensure_ascii=False,indent=2)
+          vf=f'crop={cropw}:{h}:{x}:0,scale=1080:1920:flags=lanczos,setsar=1,ass=output/captions_draft.ass'
+          out='output/fLGPDNCYdv8_v01_HD_review.mp4'
+          subprocess.run(['ffmpeg','-hide_banner','-loglevel','warning','-y','-ss',str(start),'-i',src,'-t',str(dur),'-vf',vf,'-c:v','libx264','-preset','medium','-crf','17','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',out],check=True)
+          subprocess.run(['ffmpeg','-v','error','-xerror','-i',out,'-f','null','-'],check=True)
+          final=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',out]))
+          report={'match':m,'source_width':w,'source_height':h,'crop_width':cropw,'crop_x':x,'face_samples':len(centers),'decode':'passed','caption_qa':'draft automatic transcript requires human review','final_probe':final}
+          json.dump(report,open('output/qa.json','w'),indent=2)
+          PY
+          sha256sum output/*.mp4 > output/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kolmehouflous-hd-pilot-review
+          path: output/
+          if-no-files-found: error
+          retention-days: 1
