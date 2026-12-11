@@ -40,7 +40,7 @@ jobs:
           probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',src]))
           v=next(s for s in probe['streams'] if s['codec_type']=='video')
           w,h=v['width'],v['height']
-          if h<1080:raise SystemExit('HD source not available')
+          if h<720:raise SystemExit('720p HD source not available')
           start=min(2,m['start'])
           dur=m['duration']
           cap=cv2.VideoCapture(src)
