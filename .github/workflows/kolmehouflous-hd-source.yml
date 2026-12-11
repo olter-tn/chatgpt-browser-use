@@ -9,7 +9,7 @@ permissions:
 jobs:
   source:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Install tools
         run: |
@@ -69,14 +69,22 @@ jobs:
           if min(m['score'] for m in matches)<0.35 or max(abs(m['start']-start) for m in matches)>0.6:
               raise SystemExit('Source match not verified; no clip export.')
           PY
-      - name: Download matched 720p podcast footage
+      - name: Download complete native 720p stream and cut locally
         shell: bash
         run: |
           set -euo pipefail
           read -r START END < <(python3 -c 'import json; x=json.load(open("out/match.json")); print(max(0,x["start"]-2),x["end"]+2)')
-          python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist -f 'bv[height=720][ext=mp4]+ba[ext=m4a]/bv[height=720]+ba/b[height=720]' --merge-output-format mkv --download-sections "*${START}-${END}" --force-keyframes-at-cuts -o 'out/podcast-HD.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
-          ffprobe -v error -show_streams -show_format -of json "$(find out -name 'podcast-HD.*' | head -1)" > out/probe.json
-          python3 -c 'import json; p=json.load(open("out/probe.json")); assert next(s for s in p["streams"] if s["codec_type"]=="video")["height"]==720, "Expected native 720p source"'
+          Y=(python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist --downloader "m3u8:native" --abort-on-unavailable-fragments --fragment-retries 2 --retries 2 --socket-timeout 20 -f '300[height=720]')
+          "${Y[@]}" --test -o 'test-720.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
+          "${Y[@]}" --concurrent-fragments 4 -o 'podcast-720.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
+          SRC=$(find . -maxdepth 1 -name 'podcast-720.mp4' | head -1)
+          test -s "$SRC"
+          ffprobe -v error -show_streams -show_format -of json "$SRC" > out/full-probe.json
+          python3 -c 'import json; p=json.load(open("out/full-probe.json")); assert next(s for s in p["streams"] if s["codec_type"]=="video")["height"]==720, "Expected native 720p source"; assert float(p["format"]["duration"])>=4189.5655, "Incomplete podcast"'
+          ffmpeg -hide_banner -loglevel error -xerror -y -ss "$START" -i "$SRC" -t "$(python3 -c "print(float('$END')-float('$START'))")" -map 0:v:0 -map 0:a:0 -c:v libx264 -preset fast -crf 16 -c:a aac -b:a 192k -movflags +faststart out/podcast-HD.mp4
+          ffprobe -v error -show_streams -show_format -of json out/podcast-HD.mp4 > out/probe.json
+          ffmpeg -v error -xerror -i out/podcast-HD.mp4 -f null -
+          sha256sum out/podcast-HD.mp4 > out/sha256.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
