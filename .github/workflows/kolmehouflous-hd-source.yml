@@ -1,0 +1,85 @@
+name: KolMehouFlous HD source match
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/kolmehouflous-hd-source.yml'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user -U --pre 'yt-dlp[default]' numpy scipy
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - name: Start WARP
+        run: |
+          set -euo pipefail
+          docker network create warp-net || true
+          docker run -d --name warp --network warp-net -p 127.0.0.1:1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..20}; do
+            result=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
+            grep -qE 'warp=(on|plus)' <<< "$result" && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Match source audio and probe quality
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          Y=(python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist)
+          "${Y[@]}" -F https://www.youtube.com/watch?v=Y4CbJl5jVWY | tee out/formats.txt
+          "${Y[@]}" -f 'ba/b' -o 'podcast.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
+          "${Y[@]}" -f 'ba/b' -o 'original.%(ext)s' https://www.youtube.com/watch?v=fLGPDNCYdv8
+          ffmpeg -v error -i "$(find . -maxdepth 1 -name 'podcast.*' | head -1)" -ac 1 -ar 4000 -y podcast.wav
+          ffmpeg -v error -i "$(find . -maxdepth 1 -name 'original.*' | head -1)" -ac 1 -ar 4000 -y original.wav
+          python3 - <<'PY'
+          import numpy as np, json
+          from scipy.io import wavfile
+          from scipy.signal import fftconvolve
+          fs,p=wavfile.read('podcast.wav')
+          _,q=wavfile.read('original.wav')
+          p=p.astype(np.float64)
+          q=q.astype(np.float64)
+          def match(offset, length):
+              x=q[int(offset*fs):int((offset+length)*fs)]
+              x=x-x.mean()
+              n=len(x)
+              c=fftconvolve(p,x[::-1],mode='valid')
+              sums=np.r_[0,np.cumsum(p)]
+              sq=np.r_[0,np.cumsum(p*p)]
+              var=np.maximum(sq[n:]-sq[:-n]-(sums[n:]-sums[:-n])**2/n,1)
+              score=c/np.sqrt(var*np.sum(x*x))
+              idx=int(np.argmax(score))
+              return {'offset':offset,'source_time':idx/fs,'score':float(score[idx]),'start':idx/fs-offset}
+          duration=len(q)/fs
+          matches=[match(t,10) for t in (2, min(25,duration/2),max(0,duration-13))]
+          start=float(np.median([m['start'] for m in matches]))
+          result={'source':'Y4CbJl5jVWY','original':'fLGPDNCYdv8','duration':duration,'start':start,'end':start+duration,'matches':matches}
+          print(json.dumps(result,indent=2))
+          open('out/match.json','w').write(json.dumps(result,indent=2))
+          if min(m['score'] for m in matches)<0.35 or max(abs(m['start']-start) for m in matches)>0.6:
+              raise SystemExit('Source match not verified; no clip export.')
+          PY
+      - name: Download matched HD podcast footage
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r START END < <(python3 -c 'import json; x=json.load(open("out/match.json")); print(max(0,x["start"]-2),x["end"]+2)')
+          python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist -f 'bv[height>=1080][height<=2160]+ba/b[height>=1080]' --merge-output-format mkv --download-sections "*${START}-${END}" --force-keyframes-at-cuts -o 'out/podcast-HD.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
+          ffprobe -v error -show_streams -show_format -of json "$(find out -name 'podcast-HD.*' | head -1)" > out/probe.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kolmehouflous-hd-source
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
