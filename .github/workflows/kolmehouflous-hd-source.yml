@@ -69,13 +69,14 @@ jobs:
           if min(m['score'] for m in matches)<0.35 or max(abs(m['start']-start) for m in matches)>0.6:
               raise SystemExit('Source match not verified; no clip export.')
           PY
-      - name: Download matched HD podcast footage
+      - name: Download matched 720p podcast footage
         shell: bash
         run: |
           set -euo pipefail
           read -r START END < <(python3 -c 'import json; x=json.load(open("out/match.json")); print(max(0,x["start"]-2),x["end"]+2)')
-          python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist -f 'bv[height>=1080][height<=2160]+ba/b[height>=1080]' --merge-output-format mkv --download-sections "*${START}-${END}" --force-keyframes-at-cuts -o 'out/podcast-HD.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
+          python3 -m yt_dlp --proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist -f 'bv[height=720][ext=mp4]+ba[ext=m4a]/bv[height=720]+ba/b[height=720]' --merge-output-format mkv --download-sections "*${START}-${END}" --force-keyframes-at-cuts -o 'out/podcast-HD.%(ext)s' https://www.youtube.com/watch?v=Y4CbJl5jVWY
           ffprobe -v error -show_streams -show_format -of json "$(find out -name 'podcast-HD.*' | head -1)" > out/probe.json
+          python3 -c 'import json; p=json.load(open("out/probe.json")); assert next(s for s in p["streams"] if s["codec_type"]=="video")["height"]==720, "Expected native 720p source"'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
