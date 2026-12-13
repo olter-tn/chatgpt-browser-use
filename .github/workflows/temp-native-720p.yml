@@ -1,0 +1,42 @@
+name: Native 720p short source
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/temp-native-720p.yml'
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Start WARP
+        run: |
+          docker run -d --name warp -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..30}; do
+            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          python3 -m pip install --user -U --pre 'yt-dlp[default]'
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+      - name: Retrieve native 720p source and extract exact passage
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -N 16 --no-progress -f 'b[height=720][ext=mp4]/bv[height=720][ext=mp4]+ba[ext=m4a]/b[height=720]/bv[height=720]+ba' --merge-output-format mp4 -o 'source.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
+          ffprobe -v error -show_streams -show_format source.mp4 > output/source_probe.txt
+          ffmpeg -hide_banner -loglevel error -ss 5105.84 -i source.mp4 -t 77.92 -map 0:v:0 -map 0:a:0 -c:v libx264 -preset fast -crf 12 -c:a pcm_s16le output/native720_excerpt.mkv
+          ffprobe -v error -show_streams -show_format output/native720_excerpt.mkv > output/excerpt_probe.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native720-short-source
+          path: output/*
+          if-no-files-found: error
+          retention-days: 1
