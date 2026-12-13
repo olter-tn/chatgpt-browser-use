@@ -1,4 +1,4 @@
-name: Focused Short speech audit
+name: Short final gap and dialect audit
 on:
   push:
     branches: [master]
@@ -17,36 +17,38 @@ jobs:
           run-id: 49165393413
           github-token: ${{ github.token }}
           path: input
-      - name: Extract speech
+      - name: Install audit dependencies
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
           python3 -m pip install --user faster-whisper numpy
-          ffmpeg -v error -ss 500 -i input/source.mp4 -t 215 -vn -ac 1 -ar 16000 -c:a pcm_s16le speech.wav
-      - name: Transcribe original audio with word timing
+      - name: Audit gaps and selected clip
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, wave, numpy as np
+          import json, subprocess, numpy as np
           from faster_whisper import WhisperModel
-          with wave.open('speech.wav','rb') as f:
-              assert f.getframerate()==16000 and f.getnchannels()==1 and f.getsampwidth()==2
-              audio=np.frombuffer(f.readframes(f.getnframes()),dtype=np.int16).astype(np.float32)/32768
-          model=WhisperModel('turbo',device='cpu',compute_type='int8',cpu_threads=4)
-          seg,info=model.transcribe(audio,language='ar',beam_size=2,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
-          rows=[]
-          for s in seg:
-              rows.append(dict(start=s.start,end=s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
-              with open('independent_asr.json','w',encoding='utf-8') as f: json.dump(rows,f,ensure_ascii=False,indent=2)
-              print(s.start,s.end,s.text,flush=True)
-          assert rows and rows[-1]['end']>200
+          model=WhisperModel('large-v3',device='cpu',compute_type='int8',cpu_threads=4)
+          ranges=[(663,710),(471,484),(547,555),(383,390),(822,845),(914,921),(943,949)]
+          out=[]
+          for a,b in ranges:
+              data=subprocess.check_output(['ffmpeg','-v','error','-ss',str(a),'-i','input/source.mp4','-t',str(b-a),'-vn','-ac','1','-ar','16000','-f','f32le','-'])
+              audio=np.frombuffer(data,dtype=np.float32)
+              seg,info=model.transcribe(audio,language='ar',beam_size=3,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
+              rows=[]
+              for s in seg:
+                  rows.append(dict(start=a+s.start,end=a+s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=a+w.start,end=a+w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+                  print(a+s.start,a+s.end,s.text,flush=True)
+              out.append(dict(source_start=a,source_end=b,segments=rows))
+              with open('gap_audit.json','w',encoding='utf-8') as f: json.dump(out,f,ensure_ascii=False,indent=2)
+          assert len(out)==len(ranges) and out[0]['segments']
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: short-focused-asr
-          path: independent_asr.json
+          name: short-gap-dialect-audit
+          path: gap_audit.json
           if-no-files-found: error
           retention-days: 1
