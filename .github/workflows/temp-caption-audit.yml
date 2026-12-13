@@ -30,6 +30,9 @@ jobs:
           python3 -u - <<'PY'
           from faster_whisper import WhisperModel
           import json
+          import wave, numpy as np
+          with wave.open("audit/speech.wav","rb") as f:
+              audio=np.frombuffer(f.readframes(f.getnframes()),dtype=np.int16).astype(np.float32)/32768.0
           model = WhisperModel("turbo", device="cpu", compute_type="int8", cpu_threads=4)
           segments, info = model.transcribe(audio, language="ar", beam_size=5, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
           data=[]
