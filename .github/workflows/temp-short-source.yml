@@ -9,7 +9,7 @@ permissions:
 env:
   URL: 'https://www.youtube.com/watch?v=b5jGKrSyrKY'
   VIDEO_ID: 'b5jGKrSyrKY'
-  MODE: 'media'
+  MODE: 'captions'
   HEIGHT: '1080' # preferred, not mandatory
   EXCERPT_START: ''
   EXCERPT_DURATION: ''
