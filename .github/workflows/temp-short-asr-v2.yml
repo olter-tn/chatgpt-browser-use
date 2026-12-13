@@ -1,4 +1,4 @@
-name: Short final gap and dialect audit
+name: Full source Short speech audit
 on:
   push:
     branches: [master]
@@ -9,12 +9,12 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: short-native-source
-          run-id: 49165393413
+          run-id: 49169447750
           github-token: ${{ github.token }}
           path: input
       - name: Install audit dependencies
@@ -31,8 +31,9 @@ jobs:
           python3 - <<'PY'
           import json, subprocess, numpy as np
           from faster_whisper import WhisperModel
-          model=WhisperModel('large-v3',device='cpu',compute_type='int8',cpu_threads=4)
-          ranges=[(663,710),(471,484),(547,555),(383,390),(822,845),(914,921),(943,949)]
+          model=WhisperModel('turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','default=nw=1:nk=1','input/source.mp4']))
+          ranges=[(a,min(a+300,duration)) for a in range(0,int(duration)+1,300) if a<duration]
           out=[]
           for a,b in ranges:
               data=subprocess.check_output(['ffmpeg','-v','error','-ss',str(a),'-i','input/source.mp4','-t',str(b-a),'-vn','-ac','1','-ar','16000','-f','f32le','-'])
@@ -43,12 +44,12 @@ jobs:
                   rows.append(dict(start=a+s.start,end=a+s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=a+w.start,end=a+w.end,word=w.word,probability=w.probability) for w in s.words or []]))
                   print(a+s.start,a+s.end,s.text,flush=True)
               out.append(dict(source_start=a,source_end=b,segments=rows))
-              with open('gap_audit.json','w',encoding='utf-8') as f: json.dump(out,f,ensure_ascii=False,indent=2)
+              with open('full_asr.json','w',encoding='utf-8') as f: json.dump(out,f,ensure_ascii=False,indent=2)
           assert len(out)==len(ranges) and out[0]['segments']
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: short-gap-dialect-audit
-          path: gap_audit.json
+          name: short-full-source-asr
+          path: full_asr.json
           if-no-files-found: error
           retention-days: 1
