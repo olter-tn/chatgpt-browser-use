@@ -1,0 +1,48 @@
+name: Independent caption audio audit
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/temp-caption-audit.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NSMpNv5vV1M-source
+          run-id: 49155781448
+          github-token: ${{ github.token }}
+          path: source
+      - name: Install independent speech recognizer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 -m pip install --user faster-whisper
+      - name: Transcribe exact source excerpt
+        run: |
+          mkdir -p audit
+          ffmpeg -hide_banner -loglevel error -ss 5107.84 -i source/NSMpNv5vV1M.mp4 -t 73.92 -vn -ac 1 -ar 16000 audit/speech.wav
+          python3 -u - <<'PY'
+          from faster_whisper import WhisperModel
+          import json
+          model = WhisperModel("turbo", device="cpu", compute_type="int8", cpu_threads=4)
+          segments, info = model.transcribe("audit/speech.wav", language="ar", beam_size=5, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
+          data=[]
+          for s in segments:
+              row=dict(start=s.start,end=s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words])
+              data.append(row)
+              print(row,flush=True)
+              with open("audit/independent_asr.json","w") as f: json.dump(data,f,ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-caption-audit
+          path: audit/*.json
+          if-no-files-found: warn
+          retention-days: 1
