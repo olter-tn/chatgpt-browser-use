@@ -1,0 +1,50 @@
+name: Short source metadata and excerpt
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-short-excerpt.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  START_S: ''
+  DURATION_S: ''
+jobs:
+  excerpt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: short-native-source
+          run-id: 49169447750
+          github-token: ${{ github.token }}
+          path: input
+      - name: Source info and selected passage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          mkdir -p output
+          cp input/source_probe.json output/
+          python3 - <<'PY'
+          import json
+          s=json.load(open('input/source.info.json'))
+          assert s['id']=='KvQtdgnNk6o'
+          keys=['id','title','channel','uploader','duration','width','height','fps','webpage_url','description']
+          json.dump({k:s.get(k) for k in keys},open('output/source_summary.json','w'),ensure_ascii=False,indent=2)
+          PY
+          if [[ -n "$START_S" && -n "$DURATION_S" ]]; then
+            ffmpeg -v error -ss "$START_S" -i input/source.mp4 -t "$DURATION_S" -map 0:v:0 -map 0:a:0 -c:v libx264 -preset fast -crf 16 -c:a pcm_s16le output/excerpt.mkv
+            ffprobe -v error -show_streams -show_format -of json output/excerpt.mkv > output/excerpt_probe.json
+            ffmpeg -v error -xerror -i output/excerpt.mkv -f null -
+          else
+            ffmpeg -v error -i input/source.mp4 -vf 'fps=1/60,scale=320:-1,tile=6x10' -frames:v 1 output/source_preview.jpg
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: short-source-excerpt
+          path: output/*
+          if-no-files-found: error
+          retention-days: 1
