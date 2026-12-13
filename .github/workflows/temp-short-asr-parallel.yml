@@ -1,0 +1,68 @@
+name: Parallel full source speech audit
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/temp-short-asr-parallel.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: short-native-source
+          run-id: 49172082314
+          github-token: ${{ github.token }}
+          path: input
+      - name: Install audit dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python3 -m pip install --user faster-whisper numpy
+      - name: Transcribe overlapping source interval
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, subprocess, os, numpy as np
+          from faster_whisper import WhisperModel
+          meta=json.load(open('input/source.info.json'))
+          assert meta['id']=='RkLP_MTqhxY', 'Unexpected source'
+          duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','default=nw=1:nk=1','input/source.mp4']))
+          part=int(os.environ['PART'])
+          lo=part*600
+          hi=min((part+1)*600,duration)
+          assert lo<hi, (lo,hi,duration)
+          a=max(0,lo-5)
+          b=min(duration,hi+5)
+          print(f'part {part}: {a:.2f} to {b:.2f} of {duration:.2f}',flush=True)
+          data=subprocess.check_output(['ffmpeg','-v','error','-ss',str(a),'-i','input/source.mp4','-t',str(b-a),'-vn','-ac','1','-ar','16000','-f','f32le','-'])
+          audio=np.frombuffer(data,dtype=np.float32)
+          print('Audio extracted; loading model',flush=True)
+          model=WhisperModel('turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          print('Model ready; decoding',flush=True)
+          seg,info=model.transcribe(audio,language='ar',beam_size=3,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
+          rows=[]
+          for s in seg:
+              rows.append(dict(start=a+s.start,end=a+s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=a+w.start,end=a+w.end,word=w.word,probability=w.probability) for w in s.words or []]))
+              print(f'{a+s.start:.2f} {a+s.end:.2f}',flush=True)
+          assert rows, 'No transcription segments'
+          with open(f'asr-part-{part}.json','w',encoding='utf-8') as f: json.dump(dict(source_id=meta['id'],source_duration=duration,part=part,core_start=lo,core_end=hi,source_start=a,source_end=b,segments=rows),f,ensure_ascii=False,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: short-asr-part-${{ matrix.part }}
+          path: asr-part-${{ matrix.part }}.json
+          if-no-files-found: error
+          retention-days: 1
