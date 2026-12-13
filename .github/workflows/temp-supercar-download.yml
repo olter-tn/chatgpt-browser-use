@@ -25,20 +25,28 @@ jobs:
           exit 1
       - name: Install media tools
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
           python3 -m pip install --user -U --pre 'yt-dlp[default]'
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-      - name: Download source and captions
+      - name: Retrieve Arabic transcript first
+        run: |
+          mkdir -p output
+          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist --skip-download --write-subs --write-auto-subs --sub-langs 'ar-orig' --sub-format vtt -o 'output/NSMpNv5vV1M.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NSMpNv5vV1M-captions
+          path: output/*.vtt
+          if-no-files-found: warn
+          retention-days: 1
+      - name: Download media
         run: |
           set -euxo pipefail
-          mkdir -p output
-          deno --version
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -F 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -f 'bv[height=480][ext=mp4]+ba[ext=m4a]/bv[height=480]+ba/b[height=480]/bv[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480]' --merge-output-format mp4 --write-info-json -o 'output/NSMpNv5vV1M.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist --skip-download --write-subs --write-auto-subs --sub-langs 'ar.*,fr,en' --sub-format vtt -o 'output/NSMpNv5vV1M.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M' || true
-          ffprobe -v error -show_streams -show_format output/NSMpNv5vV1M.mp4
+          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -N 12 --no-progress -f 'bv[height=480][ext=mp4]+ba[ext=m4a]/bv[height=480]+ba/b[height=480]/bv[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480]' --merge-output-format mp4 --write-info-json -o 'output/NSMpNv5vV1M.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
+          ffprobe -v error -show_streams -show_format output/NSMpNv5vV1M.mp4 > output/ffprobe.txt || true
           ls -lh output
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: NSMpNv5vV1M-source
           path: output/*
