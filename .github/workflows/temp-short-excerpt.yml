@@ -17,7 +17,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: short-native-source
-          run-id: 49169447750
+          run-id: 49172082314
           github-token: ${{ github.token }}
           path: input
       - name: Source info and selected passage
@@ -31,7 +31,7 @@ jobs:
           python3 - <<'PY'
           import json
           s=json.load(open('input/source.info.json'))
-          assert s['id']=='KvQtdgnNk6o'
+          assert s['id']=='RkLP_MTqhxY' and s['height']==720
           keys=['id','title','channel','uploader','duration','width','height','fps','webpage_url','description']
           json.dump({k:s.get(k) for k in keys},open('output/source_summary.json','w'),ensure_ascii=False,indent=2)
           PY
@@ -40,7 +40,7 @@ jobs:
             ffprobe -v error -show_streams -show_format -of json output/excerpt.mkv > output/excerpt_probe.json
             ffmpeg -v error -xerror -i output/excerpt.mkv -f null -
           else
-            ffmpeg -v error -i input/source.mp4 -vf 'fps=1/60,scale=320:-1,tile=6x10' -frames:v 1 output/source_preview.jpg
+            ffmpeg -v error -i input/source.mp4 -vf 'fps=1/120,scale=320:-1,tile=5x6' -frames:v 1 output/source_preview.jpg
           fi
       - uses: actions/upload-artifact@v4
         with:
