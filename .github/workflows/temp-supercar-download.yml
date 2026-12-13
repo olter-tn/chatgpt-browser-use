@@ -1,4 +1,4 @@
-name: Retrieve NSMpNv5vV1M source
+name: Retrieve owned reference Short
 on:
   push:
     branches: [master]
@@ -7,48 +7,31 @@ on:
 permissions:
   contents: read
 jobs:
-  download:
+  reference:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 12
     steps:
       - name: Start WARP
         run: |
-          set -euxo pipefail
-          docker network create warp-net || true
-          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
-          for i in {1..20}; do
-            RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
-            echo "$RESULT"
-            echo "$RESULT" | grep -qE 'warp=(on|plus)' && exit 0
+          docker run -d --name warp -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..30}; do
+            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
             sleep 2
           done
           exit 1
-      - name: Install media tools
+      - name: Install tools
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
           python3 -m pip install --user -U --pre 'yt-dlp[default]'
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-      - name: Retrieve Arabic transcript first
+      - name: Retrieve exact reference
         run: |
           mkdir -p output
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist --skip-download --write-subs --write-auto-subs --sub-langs 'ar-orig' --sub-format vtt -o 'output/NSMpNv5vV1M.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NSMpNv5vV1M-captions
-          path: output/*.vtt
-          if-no-files-found: warn
-          retention-days: 1
-      - name: Download media
-        run: |
-          set -euxo pipefail
-          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -N 12 --no-progress -f 'bv[height=480][ext=mp4]+ba[ext=m4a]/bv[height=480]+ba/b[height=480]/bv[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480]' --merge-output-format mp4 --write-info-json -o 'output/NSMpNv5vV1M.%(ext)s' 'https://www.youtube.com/watch?v=NSMpNv5vV1M'
-          ffprobe -v error -show_streams -show_format output/NSMpNv5vV1M.mp4 > output/ffprobe.txt || true
-          ls -lh output
+          python3 -m yt_dlp --proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist -N 8 --no-progress -f 'b[ext=mp4][height<=1920]/b[ext=mp4]/b' --write-info-json -o 'output/FN-eQ46Nh3g.%(ext)s' 'https://www.youtube.com/watch?v=FN-eQ46Nh3g'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: NSMpNv5vV1M-source
+          name: FN-eQ46Nh3g-reference
           path: output/*
           if-no-files-found: error
           retention-days: 1
