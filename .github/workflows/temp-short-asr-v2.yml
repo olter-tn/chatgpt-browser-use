@@ -14,7 +14,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: short-native-source
-          run-id: 49169447750
+          run-id: 49172082314
           github-token: ${{ github.token }}
           path: input
       - name: Install audit dependencies
@@ -32,6 +32,7 @@ jobs:
           import json, subprocess, numpy as np
           from faster_whisper import WhisperModel
           model=WhisperModel('turbo',device='cpu',compute_type='int8',cpu_threads=4)
+          assert json.load(open('input/source.info.json'))['id']=='RkLP_MTqhxY'
           duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','default=nw=1:nk=1','input/source.mp4']))
           ranges=[(a,min(a+300,duration)) for a in range(0,int(duration)+1,300) if a<duration]
           out=[]
