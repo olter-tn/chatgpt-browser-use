@@ -1,4 +1,4 @@
-name: Retrieve authorized Short transcript
+name: Retrieve authorized Short source
 on:
   push:
     branches: [master]
@@ -7,37 +7,167 @@ on:
 permissions:
   contents: read
 env:
-  URL: 'https://www.youtube.com/watch?v=aP9Y4uo61JQ'
-  VIDEO_ID: 'aP9Y4uo61JQ'
+  URL: 'https://www.youtube.com/watch?v=b5jGKrSyrKY'
+  VIDEO_ID: 'b5jGKrSyrKY'
+  MODE: 'media'
+  HEIGHT: '1080' # preferred, not mandatory
+  EXCERPT_START: ''
+  EXCERPT_DURATION: ''
 jobs:
   acquire:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          [[ "$VIDEO_ID" =~ ^[A-Za-z0-9_-]{11}$ ]]
+          [[ "$URL" == "https://www.youtube.com/watch?v=$VIDEO_ID" ]]
+          [[ "$MODE" == captions || "$MODE" == formats || "$MODE" == media ]]
+          [[ "$HEIGHT" =~ ^[1-9][0-9]{2,4}$ ]]
+          (( HEIGHT >= 720 ))
+          if [[ "$MODE" != media && ( -n "$EXCERPT_START" || -n "$EXCERPT_DURATION" ) ]]; then
+            echo "Excerpt options require media mode" >&2; exit 1
+          fi
+          if [[ -n "$EXCERPT_START" || -n "$EXCERPT_DURATION" ]]; then
+            [[ "$EXCERPT_START" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+            [[ "$EXCERPT_DURATION" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+            python3 -c 'import os; assert float(os.environ["EXCERPT_DURATION"]) > 0'
+          fi
+          mkdir -p diagnostics captions output
       - name: Start WARP
         run: |
-          set -eu
-          docker run -d --name warp -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
-          for i in {1..30}; do
-            curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)' && exit 0
+          set -euxo pipefail
+          docker network create warp-net || true
+          docker run -d --name warp --network warp-net -p 1080:1080 --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv4.conf.all.src_valid_mark=1 caomingjun/warp
+          for i in {1..20}; do
+            RESULT=$(curl -s --max-time 4 --socks5-hostname 127.0.0.1:1080 https://cloudflare.com/cdn-cgi/trace || true)
+            printf '%s\n' "$RESULT" | grep -E '^warp=' | tee diagnostics/warp_status.txt || true
+            if printf '%s\n' "$RESULT" | grep -qE '^warp=(on|plus)$'; then exit 0; fi
             sleep 2
           done
           exit 1
-      - name: Install tools
+      - name: Install tools and record versions
         run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
           python3 -m pip install --user -U --pre 'yt-dlp[default]'
           curl -fsSL https://deno.land/install.sh | sh
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-      - name: Retrieve transcript and formats
+      - name: Verify tools
         run: |
-          mkdir -p captions
-          args=(--proxy socks5://127.0.0.1:1080 --remote-components ejs:github --js-runtimes deno --extractor-args youtube:player_client=web_embedded --no-playlist)
-          python3 -m yt_dlp "${args[@]}" -F "$URL" | tee captions/formats.txt
-          python3 -m yt_dlp "${args[@]}" --skip-download --write-info-json --write-subs --write-auto-subs --sub-langs 'ar-orig,ar' --sub-format vtt -o "captions/$VIDEO_ID.%(ext)s" "$URL"
-      - uses: actions/upload-artifact@v4
-        if: always()
+          set -euo pipefail
+          {
+            python3 --version
+            python3 -m yt_dlp --version
+            python3 -m pip show yt-dlp-ejs
+            deno --version
+            ffmpeg -version
+            ffprobe -version
+          } | tee diagnostics/versions.txt
+      - name: Acquire selected mode
+        run: |
+          set -euo pipefail
+          args=(--proxy 'socks5://127.0.0.1:1080' --remote-components ejs:github --js-runtimes deno --extractor-args 'youtube:player_client=web_embedded' --no-playlist)
+          case "$MODE" in
+            formats)
+              python3 -m yt_dlp "${args[@]}" -F "$URL" 2>&1 | tee diagnostics/formats.txt
+              ;;
+            captions)
+              python3 -m yt_dlp "${args[@]}" --skip-download --write-subs --write-auto-subs --sub-langs 'ar-orig,ar' --sub-format vtt -o "captions/$VIDEO_ID.%(ext)s" "$URL" 2>&1 | tee diagnostics/acquisition.log
+              ;;
+            media)
+              fmt="bv*[height>=720]+ba/b[height>=720]"
+              python3 -m yt_dlp "${args[@]}" --no-progress -f "$fmt" -S "height:$HEIGHT" --write-info-json --merge-output-format mp4 --remux-video mp4 -o 'source.%(ext)s' "$URL" 2>&1 | tee diagnostics/acquisition.log
+              ;;
+          esac
+      - name: Validate Arabic captions
+        if: env.MODE == 'captions'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, os
+          cue = re.compile(r'^\s*(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}[^\n]*\n([^\n]+)', re.M)
+          files = []
+          for p in Path('captions').glob(os.environ['VIDEO_ID'] + '.ar*.vtt'):
+              if p.name not in (os.environ['VIDEO_ID'] + '.ar.vtt', os.environ['VIDEO_ID'] + '.ar-orig.vtt'):
+                  continue
+              text = p.read_text(encoding='utf-8-sig')
+              if text.startswith('WEBVTT') and any(re.search(r'[\u0600-\u06ff]', re.sub(r'<[^>]*>', '', m.group(1))) for m in cue.finditer(text)):
+                  files.append(p)
+              else:
+                  p.unlink()  # invalid derived download; never upload as validated
+          if not files:
+              raise SystemExit('No nonempty timestamped Arabic VTT; use authorized media and ASR.')
+          print('Validated VTT files:', [p.name for p in files])
+          PY
+      - name: Validate native media and extract selected passage
+        if: env.MODE == 'media'
+        run: |
+          set -euo pipefail
+          test -s source.mp4
+          test -s source.info.json
+          ffprobe -v error -show_streams -show_format -of json source.mp4 > output/source_probe.json
+          python3 - <<'PY'
+          import json, os, math
+          from pathlib import Path
+          probe = json.loads(Path('output/source_probe.json').read_text())
+          info = json.loads(Path('source.info.json').read_text())
+          assert info['id'] == os.environ['VIDEO_ID'], 'Wrong source ID'
+          video = next(s for s in probe['streams'] if s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic', 0))
+          assert video['height'] >= 720 and video['width'] > 0, video
+          assert info.get('height') == video['height'], 'Downloaded height does not match source metadata'
+          assert any(s['codec_type'] == 'audio' for s in probe['streams'])
+          duration = float(probe['format']['duration'])
+          assert math.isfinite(duration) and duration > 0
+          if os.environ['EXCERPT_START']:
+              assert float(os.environ['EXCERPT_START']) + float(os.environ['EXCERPT_DURATION']) <= duration
+          print('Verified source dimensions:', video['width'], video['height'], 'duration:', duration)
+          PY
+          cp source.info.json output/source.info.json
+          if [[ -n "$EXCERPT_START" ]]; then
+            ffmpeg -hide_banner -loglevel error -ss "$EXCERPT_START" -i source.mp4 -t "$EXCERPT_DURATION" -map 0:v:0 -map 0:a:0 -c:v libx264 -preset fast -crf 12 -c:a pcm_s16le output/excerpt.mkv
+            ffprobe -v error -show_streams -show_format -of json output/excerpt.mkv > output/excerpt_probe.json
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = json.loads(Path('output/excerpt_probe.json').read_text())
+          v = next(s for s in p['streams'] if s['codec_type'] == 'video')
+          assert v['height'] >= 720 and any(s['codec_type'] == 'audio' for s in p['streams'])
+          assert abs(float(p['format']['duration']) - float(os.environ['EXCERPT_DURATION'])) <= 0.15
+          PY
+            ffmpeg -v error -xerror -i output/excerpt.mkv -f null -
+          else
+            ffmpeg -v error -xerror -i source.mp4 -f null -
+            mv source.mp4 output/source.mp4
+          fi
+      - name: Upload validated transcript
+        if: success() && env.MODE == 'captions'
+        uses: actions/upload-artifact@v4
         with:
           name: short-transcript
-          path: captions/*
+          path: |
+            captions/${{ env.VIDEO_ID }}.ar.vtt
+            captions/${{ env.VIDEO_ID }}.ar-orig.vtt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload validated media
+        if: success() && env.MODE == 'media'
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-native-source
+          path: output/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-diagnostics
+          path: diagnostics/*
           if-no-files-found: warn
           retention-days: 1
