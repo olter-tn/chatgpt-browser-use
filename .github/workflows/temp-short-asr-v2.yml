@@ -1,4 +1,4 @@
-name: Independent Short speech audit
+name: Focused Short speech audit
 on:
   push:
     branches: [master]
@@ -24,7 +24,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
           python3 -m pip install --user faster-whisper numpy
-          ffmpeg -v error -i input/source.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le speech.wav
+          ffmpeg -v error -ss 500 -i input/source.mp4 -t 215 -vn -ac 1 -ar 16000 -c:a pcm_s16le speech.wav
       - name: Transcribe original audio with word timing
         shell: bash
         run: |
@@ -36,17 +36,17 @@ jobs:
               assert f.getframerate()==16000 and f.getnchannels()==1 and f.getsampwidth()==2
               audio=np.frombuffer(f.readframes(f.getnframes()),dtype=np.int16).astype(np.float32)/32768
           model=WhisperModel('turbo',device='cpu',compute_type='int8',cpu_threads=4)
-          seg,info=model.transcribe(audio,language='ar',beam_size=5,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
+          seg,info=model.transcribe(audio,language='ar',beam_size=2,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
           rows=[]
           for s in seg:
               rows.append(dict(start=s.start,end=s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words or []]))
               with open('independent_asr.json','w',encoding='utf-8') as f: json.dump(rows,f,ensure_ascii=False,indent=2)
               print(s.start,s.end,s.text,flush=True)
-          assert rows and rows[-1]['end']>900
+          assert rows and rows[-1]['end']>200
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: short-independent-asr
+          name: short-focused-asr
           path: independent_asr.json
           if-no-files-found: error
           retention-days: 1
