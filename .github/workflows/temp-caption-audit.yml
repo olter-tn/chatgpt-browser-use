@@ -31,7 +31,7 @@ jobs:
           from faster_whisper import WhisperModel
           import json
           model = WhisperModel("turbo", device="cpu", compute_type="int8", cpu_threads=4)
-          segments, info = model.transcribe("audit/speech.wav", language="ar", beam_size=5, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
+          segments, info = model.transcribe(audio, language="ar", beam_size=5, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
           data=[]
           for s in segments:
               row=dict(start=s.start,end=s.end,text=s.text,avg_logprob=s.avg_logprob,words=[dict(start=w.start,end=w.end,word=w.word,probability=w.probability) for w in s.words])
