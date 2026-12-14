@@ -20,6 +20,7 @@ jobs:
       - name: Focused independent ASR
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
           python3 -m pip install --user faster-whisper numpy
           python3 - <<'PY'
           import json, subprocess, numpy as np
