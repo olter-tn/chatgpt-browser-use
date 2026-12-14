@@ -2,7 +2,7 @@ name: Oxygen focused dialect audit
 on:
   push:
     branches: [master]
-    paths: ['.github/workflows/temp-oxygen-focused-asr.yml']
+    paths: ['.github/workflows/temp-oxygen-third-asr.yml']
 permissions:
   contents: read
   actions: read
@@ -26,10 +26,10 @@ jobs:
           import json, subprocess, numpy as np
           from faster_whisper import WhisperModel
           assert json.load(open('input/source.info.json'))['id']=='RkLP_MTqhxY'
-          offset=1428
-          a=np.frombuffer(subprocess.check_output(['ffmpeg','-v','error','-ss',str(offset),'-i','input/source.mp4','-t','82','-vn','-ar','16000','-ac','1','-f','f32le','-']),dtype=np.float32)
-          m=WhisperModel('large-v3',device='cpu',compute_type='int8',cpu_threads=4)
-          segments,_=m.transcribe(a,language='ar',beam_size=3,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
+          offset=1450
+          a=np.frombuffer(subprocess.check_output(['ffmpeg','-v','error','-ss',str(offset),'-i','input/source.mp4','-t','53','-vn','-ar','16000','-ac','1','-f','f32le','-']),dtype=np.float32)
+          m=WhisperModel('medium',device='cpu',compute_type='int8',cpu_threads=4)
+          segments,_=m.transcribe(a,language='ar',beam_size=5,word_timestamps=True,vad_filter=False,condition_on_previous_text=False)
           rows=[dict(start=offset+s.start,end=offset+s.end,text=s.text,words=[dict(start=offset+w.start,end=offset+w.end,word=w.word,probability=w.probability) for w in s.words or []]) for s in segments]
           assert rows
           json.dump(dict(source_id='RkLP_MTqhxY',source_offset_s=offset,segments=rows),open('focused.json','w'),ensure_ascii=False,indent=2)
