@@ -2,7 +2,7 @@ name: Oxygen focused dialect audit
 on:
   push:
     branches: [master]
-    paths: ['.github/workflows/temp-oxygen-third-asr.yml']
+    paths: ['.github/workflows/temp-oxygen-focused-asr.yml']
 permissions:
   contents: read
   actions: read
@@ -36,6 +36,6 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: oxygen-focused-asr
+          name: oxygen-third-asr
           path: focused.json
           retention-days: 1
